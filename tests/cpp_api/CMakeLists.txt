@@ -50,9 +50,26 @@ project(rocal-test)
 enable_testing()
 include(CTest)
 
-# find rocAL
-find_library(ROCAL_LIBRARY NAMES rocal HINTS ${ROCM_PATH}/lib)
-find_path(ROCAL_INCLUDE_DIR NAMES rocal_api.h PATHS ${ROCM_PATH}/include/rocal)
+# The rocAL every test project builds against, passed down as ROCAL_ROOT so all of them use one
+# prefix for both headers and library. From the rocAL build tree that is the install prefix: the
+# test projects are configured by ctest, after `make install` has filled it, so it cannot be
+# checked here. When the suite is configured on its own (e.g. from <prefix>/share/rocal/test),
+# it uses the rocAL it was installed with (see cmake/RocalTestRoot.cmake), and that rocAL decides
+# the backend below.
+# Pass -DROCAL_ROOT=<prefix> to test a different rocAL install.
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/RocalTestRoot.cmake)
+if(NOT CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    if(NOT ROCAL_ROOT)
+        set(ROCAL_ROOT ${CMAKE_INSTALL_PREFIX})
+    endif()
+    find_library(ROCAL_LIBRARY NAMES rocal HINTS ${ROCM_PATH}/lib)
+    find_path(ROCAL_INCLUDE_DIR NAMES rocal_api.h PATHS ${ROCM_PATH}/include/rocal)
+    if(ROCAL_LIBRARY AND ROCAL_INCLUDE_DIR)
+        set(ROCAL_FOUND TRUE)
+    endif()
+else()
+    rocal_test_find_rocal()
+endif()
 
 list(APPEND CMAKE_PREFIX_PATH ${ROCM_PATH}/lib/cmake)
 find_package(rocdecode 1.0.0 QUIET)
@@ -66,8 +83,7 @@ if(NOT DEFINED ROCAL_VIDEO_TESTS_ENABLED)
     option(ROCAL_VIDEO_TESTS_ENABLED "Enable the FFmpeg/rocDecode video tests" ON)
 endif()
 
-if(ROCAL_LIBRARY AND ROCAL_INCLUDE_DIR)
-    set(ROCAL_FOUND TRUE)
+if(ROCAL_FOUND)
     message("-- ${White}${PROJECT_NAME}: Using rocAL -- \n\tLibraries:${ROCAL_LIBRARY} \n\tIncludes:${ROCAL_INCLUDE_DIR}${ColourReset}")
 endif()
 
@@ -87,20 +103,6 @@ else()
     endif()
 endif(NOT ROCAL_FOUND)
 
-# The rocAL every test project builds against, passed down as ROCAL_ROOT so all of them use one
-# prefix for both headers and library. From the rocAL build tree that is the install prefix: the
-# test projects are configured by ctest, after `make install` has filled it, so it cannot be
-# checked here. When the suite is configured on its own (e.g. from <prefix>/share/rocal/test),
-# it uses the rocAL it was installed with (see cmake/RocalTestRoot.cmake).
-# Pass -DROCAL_ROOT=<prefix> to test a different rocAL install.
-include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/RocalTestRoot.cmake)
-if(NOT CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
-    if(NOT ROCAL_ROOT)
-        set(ROCAL_ROOT ${CMAKE_INSTALL_PREFIX})
-    endif()
-else()
-    rocal_test_find_rocal()
-endif()
 message("-- ${White}${PROJECT_NAME}: test projects use rocAL from ${ROCAL_ROOT}${ColourReset}")
 
 message("-- ${BoldBlue}Test backend set to -- ${BACKEND}${ColourReset}")

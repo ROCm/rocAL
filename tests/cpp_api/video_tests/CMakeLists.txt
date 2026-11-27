@@ -50,17 +50,23 @@ list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/../../cmake)
 
 find_package(AMDRPP QUIET)
 
-# Start from the installed rocAL this test belongs to; see cmake/RocalTestRoot.cmake in the test suite.
-# The helper comes from the suite this test sits in. A test directory copied out of
-# <prefix>/share/rocal/test has no suite next to it, so it uses the one installed under ROCM_PATH.
-include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/RocalTestRoot.cmake OPTIONAL RESULT_VARIABLE ROCAL_TEST_ROOT_MODULE)
-if(NOT ROCAL_TEST_ROOT_MODULE)
-    include(${ROCM_PATH}/share/rocal/test/cmake/RocalTestRoot.cmake OPTIONAL RESULT_VARIABLE ROCAL_TEST_ROOT_MODULE)
+# The installed rocAL is not needed when the build tree supplies both the library and the
+# headers (in-tree ctest), and before `make install` the install prefix may not hold rocAL yet.
+set(ROCAL_BUILD_LIBRARY "${ROCAL_VIDEO_PLUGIN_BUILD_LIB_DIR}/${CMAKE_SHARED_LIBRARY_PREFIX}rocal${CMAKE_SHARED_LIBRARY_SUFFIX}")
+if(NOT (ROCAL_VIDEO_PLUGIN_BUILD_LIB_DIR AND EXISTS "${ROCAL_BUILD_LIBRARY}"
+        AND ROCAL_VIDEO_PLUGIN_BUILD_INCLUDE_DIR AND EXISTS "${ROCAL_VIDEO_PLUGIN_BUILD_INCLUDE_DIR}/rocal_api.h"))
+    # Start from the installed rocAL this test belongs to; see cmake/RocalTestRoot.cmake in the test suite.
+    # The helper comes from the suite this test sits in. A test directory copied out of
+    # <prefix>/share/rocal/test has no suite next to it, so it uses the one installed under ROCM_PATH.
+    include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/RocalTestRoot.cmake OPTIONAL RESULT_VARIABLE ROCAL_TEST_ROOT_MODULE)
+    if(NOT ROCAL_TEST_ROOT_MODULE)
+        include(${ROCM_PATH}/share/rocal/test/cmake/RocalTestRoot.cmake OPTIONAL RESULT_VARIABLE ROCAL_TEST_ROOT_MODULE)
+    endif()
+    if(NOT ROCAL_TEST_ROOT_MODULE)
+        message(FATAL_ERROR "${PROJECT_NAME}: RocalTestRoot.cmake not found in ../cmake or ${ROCM_PATH}/share/rocal/test/cmake. Configure the test from the rocAL test suite, or set ROCM_PATH to a rocAL install that has one")
+    endif()
+    rocal_test_find_rocal()
 endif()
-if(NOT ROCAL_TEST_ROOT_MODULE)
-    message(FATAL_ERROR "${PROJECT_NAME}: RocalTestRoot.cmake not found in ../cmake or ${ROCM_PATH}/share/rocal/test/cmake. Configure the test from the rocAL test suite, or set ROCM_PATH to a rocAL install that has one")
-endif()
-rocal_test_find_rocal()
 
 # Prefer the freshly built rocAL library directory when one is passed in.  This
 # lets the video_tests binary link against the in-tree librocal.so and lets the
@@ -69,7 +75,6 @@ rocal_test_find_rocal()
 # take its place, and the API headers come from the source tree it was built from
 # (ROCAL_VIDEO_PLUGIN_BUILD_INCLUDE_DIR). The install prefix may not hold this build
 # yet, so its headers can describe a different rocAL than the one being linked.
-set(ROCAL_BUILD_LIBRARY "${ROCAL_VIDEO_PLUGIN_BUILD_LIB_DIR}/${CMAKE_SHARED_LIBRARY_PREFIX}rocal${CMAKE_SHARED_LIBRARY_SUFFIX}")
 if(ROCAL_VIDEO_PLUGIN_BUILD_LIB_DIR AND EXISTS "${ROCAL_BUILD_LIBRARY}")
     set(ROCAL_LIBRARY ${ROCAL_BUILD_LIBRARY})
     if(ROCAL_VIDEO_PLUGIN_BUILD_INCLUDE_DIR AND EXISTS "${ROCAL_VIDEO_PLUGIN_BUILD_INCLUDE_DIR}/rocal_api.h")
