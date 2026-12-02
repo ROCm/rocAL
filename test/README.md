@@ -39,11 +39,12 @@ test/python_api/run_unit_tests.sh 2 2
 `BitwiseAnd`/`BitwiseOr`/`BitwiseXor`, `Remap`, and `WarpPerspective`-on-host, citing open RPP
 defects (`ROCM-33746`/`AICV-206`). This suite re-enables all five so they actually execute; their
 verdicts are handled by `test/common/skip_list.py`, not by never running them. Two came out
-different from what the legacy comments assumed — `Remap` passes cleanly on both backends today
-(no longer skipped), and `WarpPerspective` fails on HIP rather than HOST (the opposite of the
-legacy claim). See `TESTING.md`'s "Validation evidence" section at the repository root for the
-full real-hardware re-run that produced these numbers, including the exact per-pixel-bucket
-mismatch data for every case that still fails.
+different from what the legacy comments assumed — `Remap` passes cleanly on 3 of its 4
+backend/color combinations (only `gray_hip` fails, now its own narrow skip-list entry), and
+`WarpPerspective` fails on HIP rather than HOST (the opposite of the legacy claim). See
+`TESTING.md`'s "Validation evidence" section at the repository root for the full real-hardware
+re-run that produced these numbers, including the exact per-pixel-bucket mismatch data for every
+case that still fails.
 
 ## Verifying the `*Random` skip-list enumeration
 

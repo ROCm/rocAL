@@ -189,9 +189,10 @@ _NO_GOLDEN_RANDOM_OPS = [
 #
 # Two of these five op groups came out different from what the legacy, already-disabled
 # shell-script comments assumed:
-#   - Remap: PASSED on BOTH backends in this run. Removed from the skip list entirely
-#     and left enabled for real in both runners -- there is no evidence of a current
-#     defect for this op.
+#   - Remap: PASSED on 3 of 4 backend/color combinations (gray_host, rgb_host, rgb_hip)
+#     in this run -- removed from the skip list for those and left enabled for real.
+#     gray_hip is a separate, narrower entry below (Remap_gray_hip): it fails
+#     reproducibly, 0.1135% mismatch, bit-identical output across repeated runs.
 #   - WarpPerspective: the legacy comment claims HOST is the broken backend ("a known
 #     RPP bug blackens in-bounds output... on the host backend"). The real re-run shows
 #     the OPPOSITE: HOST passes cleanly, HIP fails reproducibly (bit-identical output
@@ -267,6 +268,20 @@ _OPEN_RPP_DEFECTS = [
         "BILINEAR entries that no longer reproduce here; or a difference in exactly which "
         "perspective matrix/ROI/size this test exercises versus RPP's own grid). HOST is left "
         "enabled for real, not skipped, since it measurably passes today.",
+        "needs tracking issue",
+    ),
+    SkipEntry(
+        "Remap_gray_hip",
+        "Real pixel mismatch against an existing golden (0.1135%, bit-identical output across "
+        "three independent runs, so not noise; 55% of mismatched pixels at the comparator's "
+        "maximum severity bucket). RPP's own skip_list.hpp has a plausibly-matching open defect: "
+        "'Image_Geometric/RemapTest.Correctness/HIP_*_FullRoi_*_identity_BILINEAR'. That pattern "
+        "is written generically across RPP's own dtype/channel wildcards, so it is not certain it "
+        "is the SAME defect -- rocAL's Remap_rgb_hip (3-channel, otherwise the same reader/op/ROI) "
+        "measurably PASSES in this same run, which that genericity doesn't fully explain. Flagged "
+        "for a human to reconcile (likely: rocAL's gray-only path hits a parameter/shape RPP's own "
+        "test matrix doesn't cover at this exact combination) rather than silently resolved either "
+        "way. gray_host/rgb_host/rgb_hip all measurably pass and are left enabled, not skipped.",
         "needs tracking issue",
     ),
     SkipEntry(

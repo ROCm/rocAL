@@ -48,7 +48,8 @@ way to check whether an entry is still deserved (fixing a kernel means deleting 
 leaving it skipped forever) — this is the same convention used by `rocm-libraries`' RPP test
 suite (`projects/rpp/utilities/test/src/framework/skip_list.hpp`).
 
-Current entries fall into three groups:
+Current entries fall into five groups (see the docstring at the top of `skip_list.py` for the
+full (a)-(d) evidentiary standard each group must meet):
 
 1. **No golden exists.** `Rain`, `SNPNoise`, `GaussianNoise`, `ShotNoise`, `Spatter`, `Jitter`,
    and `Snow` (partially — host-only golden exists, see the entry for exact coverage) have no
@@ -64,6 +65,18 @@ Current entries fall into three groups:
    the real `GoldenOutputsTensor` data, not just carried forward from the legacy comments that
    originally disabled them. See "Validation evidence" below — two of the five op groups came
    out different from what those legacy comments assumed.
+4. **Real mismatches NOT corroborated by RPP's own skip list** (`GaussianFilter_*`,
+   `Erode_gray_hip`, `Erode_rgb_hip`, `Fog_*`). These fail image comparison against a real golden,
+   but the closest-matching RPP `Correctness` GTest at that exact shape/dtype is not itself
+   skip-listed upstream — left open for human triage (stale golden vs. rocAL-side bug vs. an RPP
+   defect outside RPP's own test matrix) rather than mis-attributed to a "known RPP defect."
+5. **Proven-broken-but-currently-passing** (`ColorCast_*`, `Ricap_*_hip`). These PASS image-diff
+   today only because rocAL's golden was almost certainly generated from an RPP build that already
+   had the same kernel defect baked in. Independently proven broken by running RPP's own
+   `Correctness` GTest for that op against RPP's own math reference oracle
+   (`RPP_TEST_NO_SKIP_LIST=1` on a clean `rocm-libraries:develop` build) — see skip-list entries
+   for the unmerged RPP fix branches. Listed as `SKIPPED`, not left to silently `PASS`, so nobody
+   mistakes image-diff's green result for real verification.
 
 ## Validation evidence (Phase 0)
 
@@ -81,7 +94,7 @@ and compared with `ROCAL_TEST_NO_SKIP_LIST=1` directly against the real `GoldenO
 | `BitwiseAnd` | FAILED (0.06% mismatch) | PASSED | Yes |
 | `BitwiseOr` | FAILED (0.05% mismatch) | PASSED | Yes |
 | `BitwiseXor` | FAILED (0.08% mismatch) | PASSED | Yes |
-| `Remap` | PASSED | PASSED | **No** — passes cleanly on both backends today. Removed from the skip list entirely; enabled for real in both runners. |
+| `Remap` | PASSED (gray/rgb) | PASSED (rgb) / **FAILED gray_hip** (0.1135% mismatch, 55% of mismatched pixels at max severity; bit-identical across three independent runs, so not noise) | **Partially** — `rgb_hip` passes cleanly as the comment assumed, but `gray_hip` does not. Plausibly RPP's own open `RemapTest.Correctness/HIP_*_FullRoi_*_identity_BILINEAR` defect, though that pattern's genericity across channel counts doesn't fully explain why `rgb_hip` passes; flagged in the skip-list entry (`Remap_gray_hip`) for a human to reconcile, not silently resolved either way. `gray_host`/`rgb_host`/`rgb_hip` are enabled for real, not skipped. |
 | `WarpPerspective` | PASSED | FAILED (0.21% mismatch, 100% of mismatched pixels at max severity; bit-identical across two independent runs, so not noise) | **No, the opposite** — the legacy comment claims HOST is the broken backend. Flagged in the skip-list entry for a human to reconcile (likely RPP/rocAL version drift since the comment was written, or a test-matrix difference), not silently resolved either way. |
 
 `Phase`/`BitwiseAnd/Or/Xor` fail on HOST because their second operand is built via
@@ -91,6 +104,43 @@ Phase/Bitwise kernels themselves have zero entries in RPP's skip list. The real 
 `ROCAL_NEAREST_NEIGHBOR_INTERPOLATION` for that second operand in `unit_tests.cpp` instead
 (RPP's skip list does not flag nearest-neighbour rotation at this angle); that edit is out of
 scope for this non-invasive Phase 0 pass and is left as a recommended follow-up.
+
+## Closing Phase 0: making `test/cpp_api/run_unit_tests.sh` actually completable
+
+Running `run_unit_tests.sh` end-to-end for the first time (previously impossible — see next
+section) surfaced two more things, both investigated and resolved before Phase 0 closed:
+
+- **`set -e` abort on `unit_tests.cpp`'s own deliberate "not applicable" exits.** `unit_tests.cpp`
+  (left unmodified) intentionally `return -1`s, printing `"Not a valid option! Exiting!"`, for two
+  combinations: a set of `test_case`/`reader_type` values when `rgb=0`, and `test_case` 93/94
+  (`ColorJitter`/`ColorJitterRandom`) when `gpu=1` (HOST-only op). Under plain `set -e`, the first
+  such invocation encountered aborted the whole script before it ever reached later tests or the
+  comparator. Fixed by routing every invocation through a `run_unit_test()` wrapper in the script
+  that mirrors both guards exactly and skips only those specific combinations, without weakening
+  `set -e` for any other, genuine failure.
+- **A real, reproducible crash in `Rain`/`ShotNoiseRandom` via the TF classification reader**
+  (`rocalGetOneHotImageLabels` throws `RocalException`, "Label ... outside the one hot encoding
+  range"). Root-caused, not just worked around: these two invocations (and only these two, among
+  every case that reads `tf_classification_path`) pass `one_hot_labels=1`, but the real dataset's
+  labels go up to at least 9 — empirically confirmed by raising the value until the crash stopped.
+  `tests/python_api/tf_classification_reader.py` already uses `num_classes=1000` for this exact
+  same data; `run_unit_tests.sh` now passes `1000` for both invocations to match, and both run
+  cleanly across host/hip and gray/rgb. This is a test-driver parameter bug (same literal value in
+  the legacy `testAllScripts.sh`, never caught because that script never checks exit codes) — not
+  a rocAL or RPP defect, and not something that needed a skip-list entry.
+- **An intermittent, non-reproducible segfault pattern across full-matrix runs.** Four separate
+  full `device=2 color=2` runs each hit exactly one real segfault (`rc=139`), but at a
+  **different** case each time: `MedianFilter_gray_host`, `CropMirrorNormalize_rgb_hip_webdataset`,
+  `ROIResize_gray_hip`, `Crop_rgb_host_numpy`. Every one of these, re-run 5x in isolation, passed
+  cleanly every time — none reproduce on their own. The pattern (roughly one crash per ~280-case
+  run, at an unpredictable case each time, never in isolation) is more consistent with a
+  resource/memory issue that accumulates across many sequential `rocalCreate`/`rocalRelease`
+  cycles within one `unit_tests` process than with a defect in any one of these four ops
+  specifically. Not added to the skip list — a skip entry names a specific, confirmed case, and
+  this isn't one; fabricating an entry for whichever case happened to crash last would misrepresent
+  this as "fixed" when it is not. Flagged here as the top open stability item for whoever picks
+  this up next: worth investigating whether rocAL (or RPP) leaks or corrupts state across repeated
+  pipeline create/destroy cycles in a single process, ideally with a sanitizer-instrumented build.
 
 ## What is *not* covered yet
 
