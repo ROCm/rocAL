@@ -248,6 +248,14 @@ enable_testing()
 include(CTest)
 add_subdirectory(tests/cpp_api)
 
+# Phase 1 (staged) of the test-suite revamp: a new, independent GTest suite living under test/
+# (singular), isolated from the legacy tests/ tree above -- see TESTING.md and
+# rocal-test-suite-revamp-plan.md Sec 3.2. BUILD_TESTING is the standard CTest option (defined by
+# the include(CTest) above); off it stays entirely out of the configure.
+if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/CMakeLists.txt")
+    add_subdirectory(test/cpp)
+endif()
+
 # set package information
 set(PKG_MAINTAINER_NM  "rocAL Support")
 set(PKG_MAINTAINER_EMAIL  "mivisionx.support@amd.com")
