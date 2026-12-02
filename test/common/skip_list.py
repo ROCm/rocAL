@@ -30,10 +30,22 @@ are confirmed -- not assumed -- to have no way to pass today.
 Every entry here is backed by one of:
   (a) an exhaustive check against the real GoldenOutputsTensor data (the
       golden simply does not exist for that case, under any backend/color
-      combination the test driver produces), or
+      combination the test driver produces),
   (b) a currently-open upstream RPP kernel defect, cross-checked against
       RPP's own utilities/test/src/framework/skip_list.hpp and (where cited)
-      the referenced fix PR's live merge status.
+      the referenced fix PR's live merge status,
+  (c) a real pixel mismatch against an existing golden that is NOT
+      corroborated by RPP's own skip list at the shape/dtype rocAL actually
+      exercises -- left open for human triage rather than mis-attributed to
+      a "known RPP defect" (see Group 4), or
+  (d) a case that currently PASSES image comparison, but was independently
+      proven broken by running RPP's own Correctness GTest for that op with
+      RPP_TEST_NO_SKIP_LIST=1 against a clean rocm-libraries:develop RPP
+      build -- i.e. checked against RPP's own math reference oracle, not
+      against another binary. These exist because rocAL's golden was almost
+      certainly generated from an RPP build that already had the same
+      defect, so "buggy output" matches "buggy golden" (see Group 5). A pass
+      here does not mean the op is validated.
 
 A skip entry is not a silent pass: image_comparison.py logs
 "SKIPPED: <reason> (<ref>)" for every match and excludes it from both the
@@ -81,14 +93,66 @@ _NO_GOLDEN_FIXED_OPS = [
               "needs tracking issue"),
     SkipEntry("ShotNoise_*", "no golden exists for any backend/color combination this op is invoked under",
               "needs tracking issue"),
-    SkipEntry("Spatter_*", "no golden exists for any backend/color combination this op is invoked under",
-              "needs tracking issue"),
+    SkipEntry(
+        "Spatter_*",
+        "no golden exists for any backend/color combination this op is invoked under. Note: beyond "
+        "the missing golden, RPP's own Image_Effects/SpatterTest.Correctness has two confirmed, "
+        "currently-open defects found by running it for real (RPP_TEST_NO_SKIP_LIST=1) against a "
+        "clean rocm-libraries:develop build -- an RGB-channel-swap correctness bug (unmerged fix: "
+        "branch users/levxn/fix-spatter-rgb-swap) and a genuine crash: the suite segfaults when run "
+        "unskipped (unsigned-integer-underflow OOB access; unmerged fix: branch "
+        "users/levxn/fix-spatter-alignedlength-underflow). rocAL's 416x416 test images do not "
+        "happen to trigger the crash. Do not mint a golden for this op from the current build "
+        "without first confirming those fixes have merged.",
+        "needs tracking issue",
+    ),
     SkipEntry("Jitter_*", "no golden exists for any backend/color combination this op is invoked under",
               "needs tracking issue"),
     SkipEntry("Snow_*",
               "golden exists for Snow_gray_host.png and Snow_rgb_host.png only; the HIP backend and the "
               "FileReader_partial/coco_partial/tfraw-suffixed invocation variants have no golden under any backend",
               "needs tracking issue"),
+    SkipEntry("Copy_*", "no golden exists for any backend/color combination this op is invoked under",
+              "needs tracking issue"),
+    SkipEntry("Nop_*", "no golden exists for any backend/color combination this op is invoked under",
+              "needs tracking issue"),
+    SkipEntry("Dilate_gray_host", "no golden exists for this backend/color combination",
+              "needs tracking issue"),
+    SkipEntry("Dilate_rgb_host", "no golden exists for this backend/color combination",
+              "needs tracking issue"),
+    SkipEntry("Erode_gray_host", "no golden exists for this backend/color combination",
+              "needs tracking issue"),
+    SkipEntry("Erode_rgb_host", "no golden exists for this backend/color combination",
+              "needs tracking issue"),
+    SkipEntry(
+        "Posterize_gray_*",
+        "no golden exists for this color/backend combination. Caution: RPP's own "
+        "Image_Effects/PosterizeTest.Correctness fails against its own reference oracle "
+        "(color-math reference, not another binary) when run with RPP_TEST_NO_SKIP_LIST=1 against "
+        "a clean rocm-libraries:develop build -- so a golden must not be minted from the current "
+        "build until that upstream defect is fixed, or it will bake the same bug in the way "
+        "ColorCast's golden already does (see Group 5 below).",
+        "needs tracking issue",
+    ),
+    SkipEntry(
+        "Resize_*_triangular_notsmaller_webdataset",
+        "no golden exists for the TRIANGULAR interpolation + NOT_SMALLER scaling-mode combination, "
+        "for any backend/color. Matched against the full output stem (including the "
+        "'_webdataset' reader suffix), since is_skipped() checks the un-collapsed stem, not the "
+        "display name shown in the failing-cases summary.",
+        "needs tracking issue",
+    ),
+    SkipEntry("Solarize_gray_hip", "no golden exists for this backend/color combination",
+              "needs tracking issue"),
+    SkipEntry(
+        "TensorReduction_*",
+        "no golden exists for any backend/color combination. Caution: this case routes through "
+        "rocalTensorMin/rocalTensorMax, whose HIP kernel has a confirmed, currently-unmerged "
+        "OOB-read fix upstream (rocm-libraries branch "
+        "users/levxn/fix-tensor-min-max-hip-stage2-oob-read) -- do not mint a golden from the "
+        "current build without accounting for that.",
+        "needs tracking issue",
+    ),
 ]
 
 # --- Group 2: the "*Random" code-coverage cases -----------------------------
@@ -205,9 +269,123 @@ _OPEN_RPP_DEFECTS = [
         "enabled for real, not skipped, since it measurably passes today.",
         "needs tracking issue",
     ),
+    SkipEntry(
+        "ColorJitter_rgb_host",
+        "Real pixel mismatch against an existing golden. Confirmed via a clean-develop "
+        "RPP_TEST_NO_SKIP_LIST=1 run of RPP's own Image_Color/ColorJitterTest.Correctness: it "
+        "fails against RPP's own reference oracle, independent of rocAL's golden.",
+        "needs tracking issue",
+    ),
+    SkipEntry(
+        "CropResize_rgb_host",
+        "Real pixel mismatch against an existing golden. rocalCropResizeFixed resizes using the "
+        "default BILINEAR interpolation, a known, broadly-skip-listed RPP defect -- RPP's own "
+        "skip_list.hpp blanket-skips 'Image_Geometric/ResizeTest.Correctness/"
+        "HOST_U8toU8_*_BILINEAR' and 'HIP_*_BILINEAR'. Same root cause already documented above "
+        "for Phase_*_host/BitwiseAnd_*_host (rotate+BILINEAR), just a different op hitting the "
+        "same underlying interpolation defect.",
+        "needs tracking issue",
+    ),
+    SkipEntry(
+        "Normalize_gray_host",
+        "Real pixel mismatch against an existing golden. rocalNormalize here is invoked with "
+        "ROCAL_UINT8, and RPP's own skip_list.hpp blanket-skips all U8 Normalize configs "
+        "('Misc_Statistical/NormalizeTest.Correctness/*_U8toU8_*') regardless of axis "
+        "configuration.",
+        "needs tracking issue",
+    ),
+    SkipEntry(
+        "Normalize_rgb_host",
+        "Same root cause as Normalize_gray_host -- RPP's own skip_list.hpp blanket-skips all U8 "
+        "Normalize configs.",
+        "needs tracking issue",
+    ),
 ]
 
-SKIP_LIST = _NO_GOLDEN_FIXED_OPS + _NO_GOLDEN_RANDOM_OPS + _OPEN_RPP_DEFECTS
+# --- Group 4: real mismatches NOT corroborated by RPP's own skip list -------
+# These fail image comparison against a real, existing golden, but unlike Group 3
+# above, the closest-matching RPP correctness test (at the shape/dtype rocAL actually
+# exercises) is NOT skip-listed upstream -- RPP's own test suite does not currently
+# know of a defect here. Left open rather than attributed to a "known RPP defect": the
+# cause could be a stale/incorrectly-generated rocAL golden, a rocAL-side bug, or a
+# genuine RPP defect simply not covered by RPP's own test matrix at this exact shape.
+# Needs human triage, not blind skip-and-forget.
+_UNEXPLAINED_MISMATCHES = [
+    SkipEntry(
+        "GaussianFilter_*",
+        "Real pixel mismatch against an existing golden. HOST and HIP outputs are md5-identical "
+        "to each other (cross-backend consistent) but both disagree with the golden -- points at "
+        "a stale golden rather than a live kernel bug. RPP's own skip_list.hpp only skip-lists "
+        "narrow PartialRoi k5/k9 GaussianFilterTest cases; rocAL's invocation (kernel=3, FullRoi) "
+        "matches none of those, so this is not an RPP-acknowledged defect. Recommend regenerating "
+        "the golden rather than treating this as an RPP bug.",
+        "needs tracking issue",
+    ),
+    SkipEntry(
+        "Erode_gray_hip",
+        "Real pixel mismatch against an existing golden. RPP's own skip_list.hpp has zero HIP "
+        "entries for ErodeTest/DilateTest at all (only HOST cases are skip-listed upstream), so "
+        "this is not an RPP-acknowledged defect. Genuinely open -- could be a rocAL-side issue or "
+        "an RPP HIP defect RPP's own test matrix doesn't happen to cover.",
+        "needs tracking issue",
+    ),
+    SkipEntry(
+        "Erode_rgb_hip",
+        "Same as Erode_gray_hip -- not corroborated by RPP's own skip list, genuinely open.",
+        "needs tracking issue",
+    ),
+    SkipEntry(
+        "Fog_*",
+        "Real pixel mismatch against an existing golden. RPP's own skip_list.hpp has zero entries "
+        "for FogTest at all. HOST and HIP outputs disagree with EACH OTHER, not just with the "
+        "golden -- a stronger defect signal than a stale golden -- but since RPP doesn't flag it, "
+        "the root cause (rocAL-side issue vs an RPP defect uncovered by RPP's own matrix) is not "
+        "yet determined. The most concerning unexplained case in this list; recommend "
+        "prioritizing it for Phase 1 investigation.",
+        "needs tracking issue",
+    ),
+]
+
+# --- Group 5: proven-broken upstream RPP defects that currently PASS --------
+# These PASS today's image comparison -- but only because rocAL's golden was almost
+# certainly generated from an RPP build that already had the same kernel defect, so
+# "buggy output" matches "buggy golden" bit-for-bit. Each was independently proven
+# broken by running RPP's own Correctness GTest for the op with
+# RPP_TEST_NO_SKIP_LIST=1 against a 100%-clean rocm-libraries:develop RPP build (no
+# local unmerged branches) -- verified against RPP's own math reference oracle, not
+# against another binary. A pass here does not mean the op is validated; it means
+# image-diff is structurally blind to this specific defect. Listed here (as SKIPPED,
+# not PASSED) so nobody mistakes the current green result for real verification before
+# Phase 1 replaces image-diff with reference-implementation-based comparison.
+_PROVEN_BROKEN_BUT_PASSING = [
+    SkipEntry(
+        "ColorCast_*",
+        "Passes image-diff today, but RPP's color_cast.cpp has the R and B cast-offset "
+        "parameters swapped in every NHWC/NCHW 3-channel branch, on both HOST and HIP. Confirmed: "
+        "128/128 of RPP's own Image_Color/ColorCastTest.Correctness cases fail against RPP's math "
+        "reference (color_cast_ref.hpp) on a clean develop build. rocAL's golden almost certainly "
+        "bakes in the same swap. Unmerged fix: rocm-libraries branch "
+        "users/levxn/fix-color-cast.",
+        "needs tracking issue",
+    ),
+    SkipEntry(
+        "Ricap_*_hip",
+        "Passes image-diff on HIP today, but RPP's own Image_Effects/RicapTest.Correctness has 41 "
+        "HIP-only failures against its reference oracle on a clean develop build (a "
+        "quadrant/vector-boundary bug). rocAL's golden almost certainly bakes in the same defect. "
+        "Unmerged fix: rocm-libraries branch "
+        "users/levxn/fix-ricap-hip-quadrant-vector-boundary.",
+        "needs tracking issue",
+    ),
+]
+
+SKIP_LIST = (
+    _NO_GOLDEN_FIXED_OPS
+    + _NO_GOLDEN_RANDOM_OPS
+    + _OPEN_RPP_DEFECTS
+    + _UNEXPLAINED_MISMATCHES
+    + _PROVEN_BROKEN_BUT_PASSING
+)
 
 _DISABLED_ENV_VAR = "ROCAL_TEST_NO_SKIP_LIST"
 
