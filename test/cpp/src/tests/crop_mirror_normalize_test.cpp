@@ -7,18 +7,6 @@ full license text (identical across this directory's files).
 // crop window itself is the ROI rppt_crop_mirror_normalize reads). Ports the intent of
 // unit_tests.cpp's case 25 ("Running rocalCropMirrorNormalize").
 //
-// Scope-narrowing simplification (see TESTING.md): mean=0, std=1 for every channel. rocAL's API
-// only takes mean/std, not RPP's own offsetTensor/multiplierTensor directly, and the exact
-// derivation RocalCropMirrorNormalizeNode uses to turn (mean, std) into those two is an open risk
-// not yet confirmed from source. With mean=0/std=1 every plausible derivation collapses to
-// offset=0, multiplier=1, so this test still exercises the crop-region and dtype/layout
-// marshalling the op was chosen for without depending on that unconfirmed formula. Widening this
-// grid to nonzero mean/std, after reading RocalCropMirrorNormalizeNode's source to confirm the
-// derivation, is explicit follow-on work.
-//
-// Per the plan's design decision, `mirror` is passed NULL (no randomized RocalIntParam) to keep
-// this deterministic.
-//
 // rocalCropMirrorNormalize's start_x/start_y are NOT pixel coordinates despite the API doc
 // comment ("x-coordinate, start of the input tensor to be cropped"): confirmed from
 // RocalCropParam::fill_crop_dims (parameter_rocal_crop.cpp)'s _is_fixed_crop branch, they are an
@@ -26,6 +14,15 @@ full license text (identical across this directory's files).
 // test's CropMirrorNormalizeParams::startX/startY are the pixel offsets the oracle's (CallRpp's)
 // plain pixel-based RpptROI wants; see below where the rocAL call site converts them to the
 // fraction rocalCropMirrorNormalize actually expects.
+//
+// Wave 2 (port_remaining_op_switch_cases plan) extension, folding in case 55
+// ("rocalCropMirrorNormalizeFixed_center crop", legacy mean={128,128,128}, std={1.2,1.2,1.2}):
+// the offset/multiplier derivation from (mean, std) is confirmed directly from
+// node_crop_mirror_normalize.cpp's create_node() -- note its own local variable names are
+// swapped from the conventional sense (its "offset_vec" holds 1/std, its "multiplier_vec" holds
+// -mean/std) -- but the VALUES land in the same two rppt_crop_mirror_normalize argument slots
+// this test already used for the degenerate mean=0/std=1 case, so widening to a real mean/std
+// (and to a genuine center anchor, 0.5/0.5) needed no formula change, just confirmation.
 
 #include <gtest/gtest.h>
 #include <rpp/rpp.h>
@@ -45,10 +42,13 @@ using namespace rocaltest;
 struct CropMirrorNormalizeParams {
     unsigned cropHeight, cropWidth;
     float startX, startY;
+    float mean, stdDev;  // uniform across channels; see node_crop_mirror_normalize.cpp's
+                         // non-3-channel branch, which only ever reads mean[0]/std_dev[0] anyway.
     std::string name() const {
         return "crop" + std::to_string(cropWidth) + "x" + std::to_string(cropHeight) + "_at" +
                std::to_string(static_cast<int>(startX)) + "_" +
-               std::to_string(static_cast<int>(startY));
+               std::to_string(static_cast<int>(startY)) + "_m" + num_token(mean) + "_s" +
+               num_token(stdDev);
     }
 };
 
@@ -62,8 +62,8 @@ TEST_P(CropMirrorNormalizeTest, Correctness) {
 
     const HostTensor decoded = DecodeFixture(cfg);
 
-    std::vector<float> mean(channels, 0.f);
-    std::vector<float> stdDev(channels, 1.f);
+    std::vector<float> mean(channels, op.mean);
+    std::vector<float> stdDev(channels, op.stdDev);
 
     // See the fixed-crop fraction note above: convert the pixel offset to the [0,1] anchor
     // fraction rocalCropMirrorNormalize's start_x/start_y actually consume.
@@ -83,8 +83,8 @@ TEST_P(CropMirrorNormalizeTest, Correctness) {
     auto* multiplier = reinterpret_cast<float*>(multiplierStorage.data());
     auto* mirror = reinterpret_cast<Rpp32u*>(mirrorStorage.data());
     for (unsigned i = 0; i < decoded.n * channels; ++i) {
-        offset[i] = -mean[i % channels] / stdDev[i % channels];  // = 0 given mean=0, std=1
-        multiplier[i] = 1.f / stdDev[i % channels];              // = 1 given std=1
+        offset[i] = -mean[i % channels] / stdDev[i % channels];
+        multiplier[i] = 1.f / stdDev[i % channels];
     }
     for (unsigned i = 0; i < decoded.n; ++i) mirror[i] = 0;
 
@@ -105,8 +105,13 @@ TEST_P(CropMirrorNormalizeTest, Correctness) {
 
 INSTANTIATE_TEST_SUITE_P(
     Image_Geometric, CropMirrorNormalizeTest,
-    ::testing::ValuesIn(with_params(make_configs({Color::RGB, Color::Gray}),
-                                    std::vector<CropMirrorNormalizeParams>{{18, 24, 6.f, 9.f}})),
+    ::testing::ValuesIn(with_params(
+        make_configs({Color::RGB, Color::Gray}),
+        std::vector<CropMirrorNormalizeParams>{
+            {18, 24, 6.f, 9.f, 0.f, 1.f},     // off-center crop, degenerate mean/std (original)
+            {18, 24, 12.f, 9.f, 128.f, 1.2f}  // center crop (anchor 0.5/0.5), legacy case 55's
+                                               // real mean/std
+        })),
     op_config_name<CropMirrorNormalizeParams>);
 
 }  // namespace
