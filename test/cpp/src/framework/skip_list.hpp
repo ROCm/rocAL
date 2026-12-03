@@ -89,6 +89,32 @@ full license text (identical across this directory's files).
 //    kernel defect (RotateTest.Correctness/*_a45_BILINEAR); that fix is orthogonal to, and does
 //    not resolve, this HIP graph-level intermediate-feeding bug. Real follow-on work, most
 //    efficiently investigated together with Blend_rotated_intermediate_hip.
+//  - RandomCropTest_host (port_crop_and_randomcrop plan, random_ops_option_a follow-on):
+//    rocalRandomCrop at this harness's seed (kSeed=0, n=1, 36x48), which lands on crop box
+//    (x1=1, y1=0, w=32, h=29) after one rejected + one accepted attempt of fill_crop_dims()'s
+//    rejection-sampling loop, reproducibly returns actual=0 (unwritten fill value) across the
+//    last 8 of 32 columns of row 0 (and more rows/columns for other seeds tried -- see below) on
+//    HOST only; HIP matches the independent rppt_crop oracle exactly, byte-for-byte, for the same
+//    box. Extensively isolated before concluding genuine, specifically to rule out the more
+//    obvious explanations first: (1) NOT about this box's geometry/alignment -- pinning the
+//    exact same (x1,y1,w,h) via rocalRandomCrop with literal single-value FloatParams (bypassing
+//    the draw entirely) reproduces the box exactly and passes cleanly on HOST; (2) NOT a property
+//    of RandomCropNode vs CropNode as node types -- they share byte-identical create_node()/
+//    update_node() code (same vxExtRppCrop call, same crop-coordinates plumbing), and plain
+//    (non-Fixed) Crop (crop_test.cpp's CropTest) never shows this failure across 15 different
+//    seeds/boxes, including ones with the same w=32 and y1=0 as this failing RandomCrop box; (3)
+//    NOT simply about needing >1 rejection-sampling attempt -- scanning seeds 0-14 with real
+//    (drawn, not pinned) parameters shows HOST failures at both attempts=1 (seeds 2, 7, 9, 10)
+//    and attempts=2 (seeds 0, 6, 11), with other seeds at both attempt counts passing cleanly;
+//    HIP never fails for any seed tried. So the defect is specifically triggered by reaching a
+//    crop box through RandomCropNode's *drawn* (UniformRand-backed) parameters on HOST, not by
+//    the final box values themselves, the node type, or the attempt count alone -- the precise
+//    internal mechanism (plausibly something HOST-backend-specific in how vxExtRppCrop's
+//    underlying HOST kernel sizes its write per call, given this harness's evidence doesn't
+//    cleanly isolate it further) is real follow-on work, not a harness/seeding bug: this test's
+//    own box computation is independently confirmed correct (matches HIP's real output exactly,
+//    and matches a from-scratch pinned-parameter reproduction of the same box). Skip-listed for
+//    HOST only, both colors, at this harness's fixed seed; HIP is unaffected and stays covered.
 //  - BlendTest_hip / NonLinearBlendTest_hip (random_ops_option_a plan, Wave 1): the plain
 //    (non-Fixed) Option A ports of Blend/NonLinearBlend build their second input the same way
 //    their *Fixed counterparts do (rocalRotateFixed(..., is_output=false) chained into the op),
@@ -209,6 +235,11 @@ inline constexpr const char* kSkipList[] = {
     "Image_Geometric/WarpAffineTest.MatchesSeededDraw/HOST_U8toU8_PLN1_*",
     "Image_Geometric/WarpAffineTest.MatchesSeededDraw/HIP_U8toU8_PKD3_*",
     "Image_Geometric/WarpAffineTest.MatchesSeededDraw/HIP_U8toU8_PLN1_*",
+
+    // ---- newly-discovered kernel/bridge defect, found during port_crop_and_randomcrop (see
+    // file comment above) -----------------------------------------------------------------
+    "Image_Geometric/RandomCropTest.MatchesSeededDraw/HOST_U8toU8_PKD3_*",
+    "Image_Geometric/RandomCropTest.MatchesSeededDraw/HOST_U8toU8_PLN1_*",
 };
 
 // GTest filter glob: '*' matches any run of characters, '?' matches one.

@@ -53,6 +53,41 @@ inline RocalImageColor color_format(Color color) {
     return color == Color::RGB ? ROCAL_COLOR_RGB24 : ROCAL_COLOR_U8;
 }
 
+// Crop/RandomCrop (random_ops_option_a follow-on, port_crop_and_randomcrop plan) need this,
+// unlike every other op ported in this body of work: rocalCrop/rocalRandomCrop's (non-Fixed)
+// output_info is copied straight from the input's (rocal_api_augmentation.cpp), with no
+// modify_dims_width_and_height call the way rocalCropFixed/rocalCropResizeFixed's do -- so the
+// output tensor's allocated/max shape (what dims()/read_output's HostTensor.h/.w report) stays
+// the full decode size, not the computed crop size. The actual per-sample crop result is tracked
+// separately via the tensor's own dynamic Roi (CropNode::update_node()'s
+// _outputs[0]->update_tensor_roi(crop_w_dims, crop_h_dims) -- see tensor.h's TensorInfo::_dims
+// (the max/allocated shape, what dims() returns) vs its separate Roi member (the per-image
+// valid window) -- and is written starting at the output buffer's origin (standard crop-kernel
+// convention: read [x1,y1,w,h] from src, write to [0,0,w,h] of dst -- confirmed against
+// rppt_crop's own identical convention, which is the same kernel vxExtRppCrop ultimately calls).
+// This pulls that top-left [h,w] sub-rectangle out of a larger, padded HostTensor into a new,
+// tightly-packed one so it can be compared against CallRpp's own non-padded [h,w]-sized oracle
+// output with the plain dense EXPECT_TENSOR_NEAR this framework otherwise always uses.
+inline HostTensor ExtractTopLeft(const HostTensor& src, unsigned h, unsigned w) {
+    if (h > src.h || w > src.w)
+        throw std::runtime_error("ExtractTopLeft: requested region larger than source tensor");
+    HostTensor out;
+    out.n = src.n;
+    out.h = h;
+    out.w = w;
+    out.c = src.c;
+    out.data.resize(out.elements());
+    for (unsigned ni = 0; ni < src.n; ++ni)
+        for (unsigned hi = 0; hi < h; ++hi) {
+            const std::uint8_t* srcRow =
+                src.data.data() + ((std::size_t(ni) * src.h + hi) * src.w) * src.c;
+            std::uint8_t* dstRow =
+                out.data.data() + ((std::size_t(ni) * h + hi) * w) * out.c;
+            std::memcpy(dstRow, srcRow, std::size_t(w) * out.c);
+        }
+    return out;
+}
+
 inline unsigned channels_of(Color color) {
     return color == Color::RGB ? 3u : 1u;
 }

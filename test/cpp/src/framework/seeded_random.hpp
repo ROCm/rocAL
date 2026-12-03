@@ -133,6 +133,42 @@ inline T ReplicateUniformDraw(T start, T end, int64_t subSeed, int skipDraws = k
     return ReplicateUniformDrawArray<T>(start, end, subSeed, 1, skipDraws)[0];
 }
 
+// Like ReplicateUniformDrawArray, but yields one rescaled draw at a time on demand, for
+// algorithms whose total draw count depends on runtime control flow rather than being known up
+// front -- RocalRandomCropParam::fill_crop_dims()'s rejection-sampling retry loop (random_crop_
+// test.cpp) is the motivating case: how many times area_factor/aspect_ratio get redrawn depends
+// on whether each attempt's crop turns out valid, which this test's replica of that loop decides
+// at runtime, the same way the real code does. Consumes the same skipDraws initial discards as
+// every other replication here, then each next() call draws and rescales exactly one more value
+// from the same std::mt19937 instance -- mirroring a real Parameter<T> member's sequence of
+// .renew() calls one at a time instead of precomputing a fixed batchSize array up front.
+template <typename T>
+class SeededUniformStream {
+   public:
+    SeededUniformStream(T start, T end, int64_t subSeed, int skipDraws = kSkipDraws)
+        : start_(start), end_(end), generator_(static_cast<unsigned>(subSeed)) {
+        for (int i = 0; i < skipDraws; ++i) generator_();
+    }
+
+    // Mirrors UniformRand<T>::renew_value() exactly (parameter_random.h:60-71): the generator is
+    // *always* drawn from, even when single_value() (start==end) is true -- renew_value() only
+    // discards that draw's value in that case, it does not skip consuming it. Unlike
+    // ReplicateUniformDrawArray's start==end shortcut above (safe there only because none of this
+    // slice's RANGE constants are ever single-valued), this stream is built for a retry loop
+    // whose total draw count is exactly what's under test, so under-consuming here would silently
+    // desync every later draw -- not worth the risk for a case that doesn't arise in practice
+    // anyway.
+    T next() {
+        const auto val = generator_();
+        if (start_ == end_) return start_;
+        return RescaleDraw<T>(val, generator_, start_, end_);
+    }
+
+   private:
+    T start_, end_;
+    std::mt19937 generator_;
+};
+
 }  // namespace rocaltest
 
 #endif  // ROCAL_TEST_SEEDED_RANDOM_H
