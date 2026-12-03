@@ -187,6 +187,75 @@ inline HostTensor DecodeFixture(const TestConfig& cfg) {
     return read_output(p);
 }
 
+// A flat per-sample reduction result -- TensorMin/Max/Mean/StdDev/Sum's actual output shape,
+// not an image. `components` is 1 for grayscale (one value per image: the whole-image
+// reduction) or 4 for RGB (R, G, B, whole-image, in that order), matching
+// rocal_api_augmentation.cpp's compute_reduction_dims and every rppt_tensor_* function's own
+// Restrictions doc (rppt_tensor_statistical_operations.h) identically -- no translation needed
+// between rocAL's and RPP's conventions here, unlike several image ops earlier in this slice.
+template <typename T>
+struct ReductionTensor {
+    unsigned n = 0, components = 0;
+    std::vector<T> data;
+};
+
+template <typename T>
+inline RocalTensorOutputType reduction_output_type();
+template <>
+inline RocalTensorOutputType reduction_output_type<std::uint8_t>() {
+    return ROCAL_UINT8;
+}
+template <>
+inline RocalTensorOutputType reduction_output_type<float>() {
+    return ROCAL_FP32;
+}
+
+// Pulls a reduction op's graph output into a flat host buffer. Unlike read_output above, this
+// tensor is 2D ([n, components]), not a 4D image, so dims()[0]/dims()[1] are read directly
+// rather than reinterpreted through the NHWC/NCHW layout logic read_output needs.
+template <typename T>
+inline ReductionTensor<T> read_reduction_output(const RocalPipeline& p) {
+    RocalTensorList outputs = rocalGetOutputTensors(p.ctx());
+    if (outputs == nullptr || outputs->size() == 0)
+        throw std::runtime_error("rocalGetOutputTensors returned no outputs");
+    rocalTensor* tensor = outputs->at(0);
+
+    if (tensor->data_type() != reduction_output_type<T>())
+        throw std::runtime_error("read_reduction_output: unexpected output tensor dtype");
+
+    const std::vector<std::size_t> dims = tensor->dims();
+    if (dims.empty()) throw std::runtime_error("read_reduction_output: expected a non-empty dims()");
+
+    ReductionTensor<T> out;
+    out.n = static_cast<unsigned>(dims[0]);
+    std::size_t total = 1;
+    for (std::size_t d : dims) total *= d;
+    out.components = out.n == 0 ? 0 : static_cast<unsigned>(total / out.n);
+    out.data.resize(total);
+    if (out.data.size() * sizeof(T) != tensor->data_size())
+        throw std::runtime_error(
+            "read_reduction_output: dims()-derived size does not match data_size()");
+    tensor->copy_data(out.data.data(), ROCAL_MEMCPY_HOST);
+    return out;
+}
+
+// Reduction-op counterpart of RunOp: same two-pipeline shape (reader -> decode -> op under
+// test), but reads back a ReductionTensor<T> instead of an image-shaped HostTensor. `build` must
+// mark its is_output=true result's output_datatype consistently with T (ROCAL_UINT8 for
+// std::uint8_t, ROCAL_FP32 for float) -- see each tensor_*_test.cpp for the exact call.
+template <typename T, typename BuildFn>
+inline ReductionTensor<T> RunReductionOp(const TestConfig& cfg, BuildFn&& build) {
+    RocalPipeline p(cfg);
+    RocalTensor decoded = add_reader(p, cfg);
+    build(p.ctx(), decoded);
+    p.check("augmentation graph build");
+
+    if (rocalVerify(p.ctx()) != ROCAL_OK) p.check("rocalVerify");
+    if (rocalRun(p.ctx()) != 0) p.check("rocalRun");
+
+    return read_reduction_output<T>(p);
+}
+
 // Pipeline #2 (plan Sec 3.2 step 2): reader -> decode -> op under test. `build` receives the
 // pipeline and the decoded tensor and must call the one rocal*() augmentation under test, marking
 // its result is_output=true, output_datatype=ROCAL_UINT8, and output_layout=ROCAL_NONE (every op
@@ -229,15 +298,20 @@ inline HostTensor RunOp(const TestConfig& cfg, BuildFn&& build) {
 // the SOURCE region rppt_* should read -- full-frame for most ops, but e.g.
 // rppt_crop_mirror_normalize treats this ROI as the crop window itself (see
 // tests/crop_mirror_normalize_test.cpp), not a trivial full-frame passthrough.
+// dstChannels: -1 (default) means "same as decoded.c" -- every op in this slice except
+// ColorToGreyscale (3-channel RGB in, 1-channel grey out) keeps src/dst channel count identical,
+// so this stays an opt-in override rather than a required argument at every call site.
 template <typename InvokeFn>
 inline std::vector<std::uint8_t> CallRpp(const TestConfig& cfg, const HostTensor& decoded,
                                          unsigned dstH, unsigned dstW, InvokeFn&& invoke,
                                          int roiX = 0, int roiY = 0, int roiW = -1,
-                                         int roiH = -1) {
+                                         int roiH = -1, int dstChannels = -1) {
     const unsigned channels = decoded.c;
+    const unsigned outChannels = dstChannels < 0 ? channels : static_cast<unsigned>(dstChannels);
     const RpptLayout layout = rpp_layout_for(channels);
+    const RpptLayout dstLayout = rpp_layout_for(outChannels);
     RpptDesc srcDesc(decoded.n, channels, decoded.h, decoded.w, RpptDataType::U8, layout);
-    RpptDesc dstDesc(decoded.n, channels, dstH, dstW, RpptDataType::U8, layout);
+    RpptDesc dstDesc(decoded.n, outChannels, dstH, dstW, RpptDataType::U8, dstLayout);
 
     PinnedArray roiStorage(decoded.n * sizeof(RpptROI));
     auto* roi = reinterpret_cast<RpptROI*>(roiStorage.data());
@@ -251,7 +325,7 @@ inline std::vector<std::uint8_t> CallRpp(const TestConfig& cfg, const HostTensor
     RppHandle handle(cfg.backend, decoded.n);
 
     const std::size_t srcBytes = decoded.elements();
-    const std::size_t dstBytes = std::size_t(decoded.n) * dstH * dstW * channels;
+    const std::size_t dstBytes = std::size_t(decoded.n) * dstH * dstW * outChannels;
     std::vector<std::uint8_t> dstHost(dstBytes);
 
 #ifdef ROCAL_CPP_TEST_HIP_AVAILABLE
@@ -325,6 +399,168 @@ inline std::vector<std::uint8_t> CallRpp2(const TestConfig& cfg, const HostTenso
     const RppStatus status = invoke(handle, &srcDesc, src1Ptr, src2Ptr, &dstDesc, dstHost.data(),
                                     roi, XYWH, RPP_HOST_BACKEND);
     if (status != RPP_SUCCESS) throw std::runtime_error("CallRpp2: rppt_* failed on RPP_HOST_BACKEND");
+    return dstHost;
+}
+
+// Reduction-op variant of CallRpp: the oracle side of TensorMin/Max/Mean/StdDev/Sum. These
+// rppt_tensor_* functions take a flat output array (RppPtr_t, `outLen` elements of T), not a
+// second RpptDescPtr -- there is no "destination shape" the way every image op in this slice
+// has one. Per each function's own doc in rppt_tensor_statistical_operations.h, that output
+// array needs true device memory on HIP ("destination array in HIP memory (for HIP backend)"),
+// the same wording used for srcPtr/dstPtr there -- unlike every per-sample *parameter* tensor
+// elsewhere in this slice (ROI, angles, meanTensor, ...), which that same doc instead calls
+// "pinned / HIP memory", and which CallRpp/CallRpp2/CallRppGeneric accordingly allocate via
+// PinnedArray. So `outLen`'s buffer is allocated the same way CallRpp allocates its dst image
+// (DeviceTensor on HIP, plain vector on HOST), while ROI here is still PinnedArray, matching
+// CallRpp exactly.
+template <typename T, typename InvokeFn>
+inline std::vector<T> CallRppReduction(const TestConfig& cfg, const HostTensor& decoded,
+                                        unsigned outLen, InvokeFn&& invoke) {
+    const unsigned channels = decoded.c;
+    const RpptLayout layout = rpp_layout_for(channels);
+    RpptDesc srcDesc(decoded.n, channels, decoded.h, decoded.w, RpptDataType::U8, layout);
+
+    PinnedArray roiStorage(decoded.n * sizeof(RpptROI));
+    auto* roi = reinterpret_cast<RpptROI*>(roiStorage.data());
+    for (unsigned i = 0; i < decoded.n; ++i) {
+        roi[i].xywhROI.xy.x = 0;
+        roi[i].xywhROI.xy.y = 0;
+        roi[i].xywhROI.roiWidth = static_cast<int>(decoded.w);
+        roi[i].xywhROI.roiHeight = static_cast<int>(decoded.h);
+    }
+
+    RppHandle handle(cfg.backend, decoded.n);
+    const std::size_t srcBytes = decoded.elements();
+    std::vector<T> outHost(outLen);
+
+#ifdef ROCAL_CPP_TEST_HIP_AVAILABLE
+    if (cfg.backend == RPP_HIP_BACKEND) {
+        DeviceTensor srcDev(srcBytes), dstDev(std::size_t(outLen) * sizeof(T));
+        srcDev.copy_from_host(decoded.data.data());
+        const RppStatus status =
+            invoke(handle, &srcDesc, srcDev.data(), dstDev.data(), roi, RPP_HIP_BACKEND);
+        handle.synchronize();
+        if (status != RPP_SUCCESS)
+            throw std::runtime_error("CallRppReduction: rppt_* failed on RPP_HIP_BACKEND");
+        dstDev.copy_to_host(outHost.data());
+        return outHost;
+    }
+#endif
+    auto* srcPtr = const_cast<std::uint8_t*>(decoded.data.data());
+    const RppStatus status =
+        invoke(handle, &srcDesc, srcPtr, outHost.data(), roi, RPP_HOST_BACKEND);
+    if (status != RPP_SUCCESS)
+        throw std::runtime_error("CallRppReduction: rppt_* failed on RPP_HOST_BACKEND");
+    return outHost;
+}
+
+// ---- ND (generic-descriptor) support ------------------------------------------------------
+// A couple of Wave 4 ops (port_remaining_op_switch_cases plan: Transpose, Normalize) call an RPP
+// oracle function that takes RpptGenericDescPtr + a flat Rpp32u* roiTensor, instead of the
+// RpptDescPtr/RpptROIPtr pair every other op in this slice uses. This slice stays image-only
+// (rank 4: n,h,w,c NHWC, U8 throughout), so these two helpers are deliberately narrow ports of
+// RPP's own test suite convention (utilities/test/src/framework/tensor_setup.hpp's
+// make_generic_descriptor/make_nd_roi_tensor), not a general ND framework. Log/Log1p also need
+// RpptGenericDescPtr but are excluded from this slice's scope for an unrelated reason (their
+// output dtype is FP32-only per RPP's own doc, which this slice's U8-only HostTensor/comparator
+// machinery does not support) -- see TESTING.md's deferred-ops note.
+
+inline RpptGenericDesc make_generic_desc(const HostTensor& t, RpptDataType dtype) {
+    RpptGenericDesc d{};
+    d.numDims = 4;
+    d.offsetInBytes = 0;
+    d.dataType = dtype;
+    d.layout = RpptLayout::NHWC;
+    d.dims[0] = t.n;
+    d.dims[1] = t.h;
+    d.dims[2] = t.w;
+    d.dims[3] = t.c;
+    d.strides[3] = 1;
+    d.strides[2] = t.c;
+    d.strides[1] = t.w * t.c;
+    d.strides[0] = t.h * t.w * t.c;
+    return d;
+}
+
+// 2*nDim values per sample (nDim=3: h,w,c -- batch excluded): per-axis starts (always 0, this
+// slice only exercises whole-tensor ROIs) then per-axis lengths, matching RPP's own test suite's
+// make_nd_roi_tensor exactly.
+inline std::vector<Rpp32u> make_generic_roi_tensor(const HostTensor& t) {
+    constexpr unsigned nDim = 3;
+    std::vector<Rpp32u> roi(static_cast<std::size_t>(t.n) * 2 * nDim, 0);
+    for (unsigned s = 0; s < t.n; ++s) {
+        Rpp32u* sample = roi.data() + static_cast<std::size_t>(s) * 2 * nDim;
+        sample[0] = 0;
+        sample[1] = 0;
+        sample[2] = 0;
+        sample[3] = t.h;
+        sample[4] = t.w;
+        sample[5] = t.c;
+    }
+    return roi;
+}
+
+// ND counterpart of CallRpp: builds RpptGenericDesc src/dst descriptors (rank 4, NHWC) + a
+// whole-tensor roiTensor from `decoded`, then dispatches `invoke` on the right backend exactly
+// like CallRpp does for RpptDescPtr ops. dstH/dstW/dstC let the destination shape differ from the
+// source (e.g. Transpose swaps H and W); Normalize's invoke simply passes decoded.h/w/c back
+// through unchanged. `invoke` receives (handle, srcGenericDesc, srcPtr, dstGenericDesc, dstPtr,
+// roiTensor, backend) and must call exactly one rppt_* ND function with those plus its own
+// op-specific parameters (already allocated by the caller via PinnedArray, same convention as
+// CallRpp).
+template <typename InvokeFn>
+inline std::vector<std::uint8_t> CallRppGeneric(const TestConfig& cfg, const HostTensor& decoded,
+                                                 unsigned dstH, unsigned dstW, unsigned dstC,
+                                                 InvokeFn&& invoke) {
+    // The ND kernels dereference srcGenericDescPtr/dstGenericDescPtr's dims/strides fields
+    // directly on-device for HIP (confirmed against RPP's own test suite,
+    // utilities/test/src/framework/tensor_setup.hpp's GenericDescriptor class: "Descriptors are
+    // device-addressable for HIP: the ND kernels read dims/strides on device", allocated via
+    // hipHostMalloc there) -- unlike CallRpp's plain RpptDesc, which the HOST-side kernel launch
+    // wrapper reads before ever touching the device. A plain stack RpptGenericDesc here faulted
+    // the GPU (transpose_generic_hip_tensor dereferencing a host stack address) until these were
+    // moved into PinnedArray storage, matching that same convention.
+    PinnedArray srcDescStorage(sizeof(RpptGenericDesc));
+    PinnedArray dstDescStorage(sizeof(RpptGenericDesc));
+    auto* srcDesc = reinterpret_cast<RpptGenericDesc*>(srcDescStorage.data());
+    auto* dstDesc = reinterpret_cast<RpptGenericDesc*>(dstDescStorage.data());
+    *srcDesc = make_generic_desc(decoded, RpptDataType::U8);
+    HostTensor dstShape;
+    dstShape.n = decoded.n;
+    dstShape.h = dstH;
+    dstShape.w = dstW;
+    dstShape.c = dstC;
+    *dstDesc = make_generic_desc(dstShape, RpptDataType::U8);
+
+    const std::vector<Rpp32u> roiVec = make_generic_roi_tensor(decoded);
+    PinnedArray roiStorage(roiVec.size() * sizeof(Rpp32u));
+    std::memcpy(roiStorage.data(), roiVec.data(), roiStorage.bytes());
+    auto* roi = reinterpret_cast<Rpp32u*>(roiStorage.data());
+
+    RppHandle handle(cfg.backend, decoded.n);
+
+    const std::size_t srcBytes = decoded.elements();
+    const std::size_t dstBytes = std::size_t(decoded.n) * dstH * dstW * dstC;
+    std::vector<std::uint8_t> dstHost(dstBytes);
+
+#ifdef ROCAL_CPP_TEST_HIP_AVAILABLE
+    if (cfg.backend == RPP_HIP_BACKEND) {
+        DeviceTensor srcDev(srcBytes), dstDev(dstBytes);
+        srcDev.copy_from_host(decoded.data.data());
+        const RppStatus status = invoke(handle, srcDesc, srcDev.data(), dstDesc, dstDev.data(),
+                                        roi, RPP_HIP_BACKEND);
+        handle.synchronize();
+        if (status != RPP_SUCCESS)
+            throw std::runtime_error("CallRppGeneric: rppt_* failed on RPP_HIP_BACKEND");
+        dstDev.copy_to_host(dstHost.data());
+        return dstHost;
+    }
+#endif
+    auto* srcPtr = const_cast<std::uint8_t*>(decoded.data.data());
+    const RppStatus status =
+        invoke(handle, srcDesc, srcPtr, dstDesc, dstHost.data(), roi, RPP_HOST_BACKEND);
+    if (status != RPP_SUCCESS)
+        throw std::runtime_error("CallRppGeneric: rppt_* failed on RPP_HOST_BACKEND");
     return dstHost;
 }
 

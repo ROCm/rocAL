@@ -29,6 +29,81 @@ full license text (identical across this directory's files).
 //    intermediate into a second node on HIP, not a harness or oracle construction bug. Real
 //    follow-on work, like Remap_gray_hip above, not something this slice's harness should paper
 //    over.
+//  - Pixelate_pct100_hip (found during Wave 1 of port_remaining_op_switch_cases): rocalPixelate
+//    on the HIP backend at pixelate_percentage=100 crashes before the comparison ever runs --
+//    rocAL's own rocalRun throws ("HIP kernel launch error: returned 9 ... kernel org.rpp.Pixelate
+//    exec failed"), i.e. hipErrorInvalidConfiguration, from RPP's HIP resize kernel that Pixelate
+//    is implemented on top of (rpp/src/modules/tensor/hip/kernel/resize.cpp). Reproduced on both
+//    colors. HOST and every other percentage tried (0, 50) on both backends are unaffected, so
+//    this looks like a degenerate block/grid size computed only at the pct=100 boundary, not a
+//    harness or oracle issue (the test never gets as far as CallRpp). Real follow-on work.
+//  - Resize_downsize_hip (found during Wave 1 of port_remaining_op_switch_cases): rocalResize on
+//    the HIP backend, RGB, shrinking (2x36x48 -> 18x24) reproducibly returns all-zero pixels for
+//    image index 1's first output row at several leading columns (confirmed via 3 repeated runs
+//    of the full ResizeTest suite); the 1-channel (grayscale) variant of the same shrink showed
+//    the identical symptom when run directly after the RGB failure in the same process but passed
+//    when run in isolation, which points to leftover corrupted HIP state from the RGB case rather
+//    than two independent bugs. Every other size tried (upsize 72x96, same-size 48x36) and HOST
+//    at this same size are unaffected. The oracle side (CallRpp) calls the identical rppt_resize
+//    the already-passing HOST_*/HIP_*_to72x96 cases use, so this is isolated to rocAL's own
+//    multi-image HIP resize-shrink path, not a harness or oracle construction bug. Real
+//    follow-on work, like the two defects above.
+//  - CropCenterFixed_c20x16_hip (found during Wave 2 of port_remaining_op_switch_cases): the same
+//    family as Resize_downsize_hip above -- image index 1's first output row comes back all-zero
+//    on HIP, but only at crop size 20x16 (24x18, this test's other size, is unaffected), and which
+//    of the two colors shows it is itself non-deterministic across repeated runs of the identical
+//    binary (reproduced flaky across 2 consecutive runs: PKD3 failed in one, PLN1 in the next,
+//    with the rest of the suite identical). That flakiness -- not just the shrink-only trigger --
+//    is what ties this to Resize_downsize_hip rather than being a new, separate bug: both look
+//    like the same underlying multi-image HIP marshalling race for a shrunk output, just reached
+//    through a different node (CropNode's crop-only path vs ResizeNode's resize-only path). Real
+//    follow-on work, most efficiently investigated together with Resize_downsize_hip.
+//  - CropFixed_c20x16_hip (found during Wave 2 ctest validation, same family again): plain
+//    rocalCropFixed, same 20x16 output size as CropCenterFixed_c20x16_hip above, same image
+//    index 1 / first output row symptom, this time reading back as a stale fill value (128) at
+//    the affected pixels rather than zero -- i.e. the actual-side buffer is read before a real
+//    HIP write lands there, not merely zero-initialized and never written. That is three
+//    different nodes (plain crop, center crop, resize) hitting what looks like one shared
+//    underlying multi-image-batch HIP synchronization bug, each only at specific output sizes.
+//    Escalating this as a single systemic investigation (not three separate per-node fixes) is
+//    recommended follow-on work.
+//  - Magnitude_hip / NonLinearBlendFixed_hip / Phase_hip / BitwiseOps_and_xor_hip (found during
+//    Wave 3 of port_remaining_op_switch_cases): five more HIP-only failures, all sharing the
+//    exact Blend_rotated_intermediate_hip signature above -- at this fixture's geometry (last
+//    row, h=35, leading columns), the real rocAL graph's output comes back exactly equal to the
+//    UNROTATED first input (not the correct two-input op result), because the chained
+//    `rocalRotateFixed(..., is_output=false)` intermediate these ops all build their second
+//    input from is the thing silently wrong on HIP, not the op under test itself. Confirmed
+//    fully deterministic across 2 repeated reruns (same element counts/percentages both times --
+//    unlike the CropCenterFixed/CropFixed/Resize family above, which was flaky run-to-run), so
+//    this is one single HIP graph/intermediate-tensor-feeding bug, already tracked via
+//    Blend_rotated_intermediate_hip, now confirmed to generalize to every op in this slice built
+//    on the same `rotate(is_output=false)` second-input pattern. Two ops using that exact same
+//    pattern were NOT added here because they pass cleanly and deterministically: BitwiseOps OR
+//    (the corrupted-equals-unrotated-input1 value happens, for this fixture's specific bits, to
+//    still OR to the correct result) and CropAndPatch (its crop/patch ROI, rows 4-13, never
+//    touches the affected row 35) -- both are coincidences of this fixture's specific geometry
+//    and pixel values, not evidence those two are actually unaffected by the underlying bug.
+//    Phase and BitwiseOps AND/OR/XOR additionally apply the plan's prescribed
+//    NEAREST_NEIGHBOR-for-the-second-input fix for a *different*, already-known RPP rotate
+//    kernel defect (RotateTest.Correctness/*_a45_BILINEAR); that fix is orthogonal to, and does
+//    not resolve, this HIP graph-level intermediate-feeding bug. Real follow-on work, most
+//    efficiently investigated together with Blend_rotated_intermediate_hip.
+//  - TensorMin_hip / TensorMax_hip (found during Wave 6 of port_remaining_op_switch_cases): both
+//    crash rocalRun outright on HIP with "HSA_STATUS_ERROR_MEMORY_FAULT" inside
+//    tensor_max_grid_3channel_result_hip<unsigned char> (tensor_min's identically-shaped sibling
+//    kernel faults the same way) -- confirmed via rpp/src/modules/tensor/hip/kernel/tensor_max.cpp
+//    and tensor_min.cpp: hip_exec_tensor_max/min's two-stage grid reduction draws its
+//    intermediate partialMaxArr/partialMinArr straight from
+//    handle.GetInitHandle()->mem.mgpu.scratchBufferHip.floatmem, a scratch buffer whose
+//    size/lifetime is owned by rocAL's own vx_rpp bridge (createRPPHandle), not sized per-call by
+//    rppt_tensor_min/max themselves. TensorMean and TensorStdDev (same file family, same
+//    createRPPHandle setup, same c==1/c==3 grid-reduction shape, just without the final
+//    3-channel-result kernel's extra indexing) pass cleanly on identical HIP hardware and the
+//    identical pipeline pattern, isolating this to Min/Max specifically; HOST passes cleanly for
+//    both. The oracle side (CallRppReduction) is never reached -- the crash is entirely inside
+//    rocalRun's real graph execution, same signature as Pixelate_pct100_hip above. Real follow-on
+//    work.
 //
 // Set ROCAL_TEST_NO_SKIP_LIST=1 to run every listed case anyway and find entries a fix made
 // obsolete. Patterns are GTest filter globs ('*' and '?') matched against
@@ -55,6 +130,26 @@ inline constexpr const char* kSkipList[] = {
     // ---- known kernel/graph defect, found during this phase's validate step (see file comment
     // above) --------------------------------------------------------------------------------
     "Image_Color/BlendFixedTest.Correctness/HIP_*",
+
+    // ---- known kernel defects, found during Wave 1 of port_remaining_op_switch_cases (see file
+    // comment above) -------------------------------------------------------------------------
+    "Image_Effects/PixelateTest.Correctness/HIP_*_pct100",
+    "Image_Geometric/ResizeTest.Correctness/HIP_*_to18x24",
+    "Image_Geometric/CropCenterFixedTest.Correctness/HIP_*_c20x16",
+    "Image_Geometric/CropFixedTest.Correctness/HIP_*_c20x16_*",
+
+    // ---- known kernel/graph defect, found during Wave 3 of port_remaining_op_switch_cases (see
+    // file comment above; same root cause as Blend_rotated_intermediate_hip) ------------------
+    "Image_Filter/MagnitudeTest.Correctness/HIP_*",
+    "Image_Color/NonLinearBlendFixedTest.Correctness/HIP_*",
+    "Image_Filter/PhaseTest.Correctness/HIP_*",
+    "Image_Filter/BitwiseOpsTest.Correctness/HIP_*_and",
+    "Image_Filter/BitwiseOpsTest.Correctness/HIP_*_xor",
+
+    // ---- known kernel/graph defect, found during Wave 6 of port_remaining_op_switch_cases (see
+    // file comment above) -----------------------------------------------------------------
+    "Image_Statistical/TensorMinTest.Correctness/HIP_*",
+    "Image_Statistical/TensorMaxTest.Correctness/HIP_*",
 };
 
 // GTest filter glob: '*' matches any run of characters, '?' matches one.

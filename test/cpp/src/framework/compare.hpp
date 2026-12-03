@@ -86,10 +86,49 @@ inline ::testing::AssertionResult compare_nhwc_u8(const std::uint8_t* actual,
     return ::testing::AssertionFailure() << mismatches.render(total);
 }
 
+// Compares two flat scalar/reduction buffers (e.g. TensorMin/Max/Mean/StdDev/Sum's per-sample,
+// per-channel results) element by element against `tol`. T is whatever the op's own output
+// element type is (std::uint8_t for Min/Max, float for Mean/StdDev/Sum) -- both sides are widened
+// to double for the comparison so the same function works for either. Mirrors
+// compare_nhwc_u8 above, just without the [n,h,w,c] indexing (there isn't one -- see
+// tensor_setup.hpp's ReductionTensor).
+template <typename T>
+inline ::testing::AssertionResult compare_scalars(const T* actual, const T* expected,
+                                                   std::size_t count, const Tolerance& tol) {
+    std::size_t mismatchCount = 0;
+    std::size_t shown = 0;
+    std::ostringstream detail;
+    for (std::size_t i = 0; i < count; ++i) {
+        const double diff = std::abs(double(actual[i]) - double(expected[i]));
+        if (diff > tol.abs) {
+            ++mismatchCount;
+            if (shown < kMaxReportedMismatches) {
+                detail << "  [i=" << i << "] actual=" << double(actual[i])
+                       << " expected=" << double(expected[i]) << " (|diff|=" << diff << ")\n";
+                ++shown;
+            }
+        }
+    }
+
+    const double mismatchFraction =
+        count == 0 ? 0.0 : static_cast<double>(mismatchCount) / static_cast<double>(count);
+    if (mismatchFraction <= tol.relMismatchFraction) return ::testing::AssertionSuccess();
+
+    std::ostringstream oss;
+    oss << mismatchCount << " of " << count << " elements out of tolerance:\n" << detail.str();
+    if (mismatchCount > shown) oss << "  ... +" << (mismatchCount - shown) << " more\n";
+    return ::testing::AssertionFailure() << oss.str();
+}
+
 }  // namespace rocaltest
 
 // actual/expected: const uint8_t*; n,h,w,c: unsigned; tol: const Tolerance&.
 #define EXPECT_TENSOR_NEAR(actual, expected, n, h, w, c, tol) \
     EXPECT_TRUE(::rocaltest::compare_nhwc_u8((actual), (expected), (n), (h), (w), (c), (tol)))
+
+// actual/expected: const T* (T = std::uint8_t or float); count: std::size_t; tol: const
+// Tolerance&.
+#define EXPECT_SCALAR_NEAR(actual, expected, count, tol) \
+    EXPECT_TRUE(::rocaltest::compare_scalars((actual), (expected), (count), (tol)))
 
 #endif  // ROCAL_TEST_COMPARE_H
