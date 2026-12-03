@@ -158,24 +158,87 @@ section) surfaced two more things, both investigated and resolved before Phase 0
 `test/cpp/` (singular, GTest-based — strictly separate from the `tests/`/`test/` trees described
 above, which stay plural throughout) ports `unit_tests.cpp`'s switch cases into `TEST_P` suites
 with a live RPP-oracle comparison (`DecodeFixture`/`RunOp`/`CallRpp` — see
-`test/cpp/src/framework/tensor_setup.hpp`) instead of image-diffing against a stored golden. As
-of the "port remaining op switch cases" pass, the following are deliberately *not* ported, each
-for a reason specific to its group below — not silently dropped.
+`test/cpp/src/framework/tensor_setup.hpp`) instead of image-diffing against a stored golden. The
+"port remaining op switch cases" and "random ops Option A" passes ported everything except the
+items below, each deliberately left out for a reason specific to its group — not silently
+dropped.
 
-### Random-parameter ops — no number to hand the oracle
+### Random-parameter ops
 
-These rocAL calls default a parameter to `NULL` (or otherwise pick one internally at random every
-run), with no way for a caller — or this oracle's direct `rppt_*` comparison — to pin it to a
-specific value. Testing these needs a different, CPU-vs-GPU backend-equivalence oracle that does
-not exist yet; no new oracle is designed by this pass:
+Of `unit_tests.cpp`'s original 29 random-parameter cases (calls that default a parameter to
+`NULL`, or otherwise pick one internally at random every run, with no way for a caller to pin it
+to a specific value), 25 are now ported and compared for real against a live RPP oracle, via a
+second oracle-construction strategy (Option A, below) layered on top of the `DecodeFixture`/
+`RunOp`/`CallRpp` machinery the rest of this suite already uses. 4 remain deferred.
 
-`Rotate`, `Brightness`, `Blend`, `WarpAffine`, `Vignette`, `Jitter`, `SnPNoise`, `Snow`, `Rain`,
-`ColorTemp`, `Fog`, `Exposure`, `Hue`, `Saturation`, `ColorTwist`, `Crop`, `SSDRandomCrop`,
-`RandomCrop`, `RandomResizedCrop`, `ColorCast`, `NonLinearBlend`, `GaussianFilter`,
-`GaussianNoise`, `ShotNoise`, `Spatter`, `ColorJitter`, `Water`, `JpegCompressionDistortion`,
-`Posterize`, `Solarize` (29 cases). Each has an explicit-parameter `*Fixed` sibling that *is*
-ported and compared for real against its own `rppt_*` oracle (e.g. `BrightnessFixed`,
-`RotateFixed`).
+**Option A: independently replicate the seeded draw inside the test, instead of reading it back
+from rocAL.** `rocalSetSeed(0)` is already the default (`master_graph.cpp`), so every one of these
+25 ops' `ParameterVX<T>` members draws from a deterministic `std::mt19937` stream seeded via
+`std::seed_seq{0}` — the exact same construction `ParameterFactory::set_seed()` performs. Rather
+than add a way to read that drawn value back out of rocAL's internals (**Option B**, rejected),
+`test/cpp/src/framework/seeded_random.hpp` independently re-derives it: `SeededDrawSequence`
+replicates `std::seed_seq{seed}` → `ss.generate(...)` to reproduce the same per-`ParameterVX`
+sub-seeds `get_seed_from_seedsequence()` hands out, in construction order, and
+`ReplicateUniformDrawArray<T>` replicates `UniformRand<T>`'s own rescale formula on a fresh
+`std::mt19937(subSeed)` to reproduce the exact value rocAL's real graph used for each batch
+sample. Each test then feeds that independently-recomputed value into the oracle's `rppt_*` call
+and compares it against the real `rocal*` call's (`param=nullptr`) actual output — same oracle
+comparison shape as every `*Fixed` test, just with the "fixed" value computed instead of
+hand-picked. Option B was rejected because it would require either reaching into rocAL's private
+internals from the test binary (breaking the public-API-only boundary this suite keeps
+everywhere else) or adding new public API surface to rocAL purely to serve a test need — both
+out of scope for a test-only change. Option A stays entirely inside the test and needs nothing
+from rocAL beyond the already-public `rocalSetSeed`.
+
+The 25 ops ported this way: `Rotate`, `ColorTemp`, `Vignette`, `Exposure`, `Hue`, `Saturation`,
+`NonLinearBlend`, `GaussianFilter`, `Posterize`, `Solarize`, `ColorCast`,
+`JpegCompressionDistortion`, `Blend`, `ShotNoise`, `Rain`, `Jitter`, `Fog`, `Brightness`,
+`GaussianNoise`, `Snow`, `ColorJitter`, `ColorTwist`, `SnPNoise`, `WarpAffine`, `Water` — each in
+its own `test/cpp/src/tests/*_test.cpp` (e.g. `rotate_test.cpp`), named `*Test.MatchesSeededDraw`
+to distinguish it from its `*Fixed` sibling's `*FixedTest.Correctness`.
+
+A few things this pass found or confirmed along the way, beyond just porting the 25:
+
+- **`Water` has no pre-existing `*Fixed` sibling** — despite this file's older text claiming every
+  deferred op "has an explicit-parameter `*Fixed` sibling that *is* ported" (true for the other
+  24), no `water_fixed_test.cpp` (or any `WaterFixed` string) exists anywhere in `test/cpp`.
+  `water_test.cpp` was built directly from `node_water.h`/`.cpp` and RPP's `rppt_water` header,
+  with no existing sibling to port from or cross-check against; this is noted transparently in
+  the file's own header comment. It passes cleanly against the oracle on all 4 configs.
+- **`ColorJitter` is HOST-only**, same restriction `ColorJitterFixed` already has
+  (`rocalColorJitterFixed`'s own doc comment: "Supported on the CPU backend only").
+- **A genuine, previously-unexercised `rppt_jitter` kernel defect** was surfaced by this pass's
+  randomized `kernel_size` draw landing on an even value (2) — the existing `jitter_fixed_test.cpp`
+  only ever tried odd values (3, 5). Confirmed as a real kernel defect (not a seeding/harness bug)
+  by reproducing it byte-for-byte with a literal, non-randomized `kernel_size=2` case. Tracked as
+  `skip_list.hpp`'s `JitterTest_k2` entry (3 of `JitterTest`'s 4 configs).
+- **A genuine, previously-unexercised multi-image `rppt_warp_affine` kernel defect** was surfaced
+  by this pass's independent per-image affine coefficients — every pre-existing `*Fixed` test
+  broadcasts one literal matrix across the whole batch, so a batch whose images carry genuinely
+  *different* matrices was structurally never tried before. Confirmed as a real defect (not a
+  seeding/harness bug) by isolating one image's exact drawn matrix into
+  `warp_affine_fixed_test.cpp` as literal single-image and uniform-batch cases (both pass cleanly)
+  — the corruption only appears when that matrix co-occurs in a batch with a *different* matrix.
+  Tracked as `skip_list.hpp`'s `WarpAffineTest_hetero` entry (all 4 `WarpAffineTest` configs, both
+  HOST and HIP). `WarpAffineTest` is ported and its own seeded-draw logic is correct; this is a
+  genuine product-side defect, same treatment as `TensorMin`/`TensorMax`'s HIP crash below.
+
+4 ops remain deferred:
+
+- **`Spatter`**: `rppt_spatter`'s kernel seeds its own `std::mt19937` from `std::random_device`
+  internally, with no seed parameter in its signature at all (contrast with
+  `rppt_salt_and_pepper_noise`/`rppt_gaussian_noise`/`rppt_shot_noise`, which all take an explicit
+  `Rpp32u seed` and so *are* portable via Option A). There is no seeded sequence for Option A to
+  replicate, and no public API surface to pin it even if Option B were in scope. Confirmed
+  empirically before being excluded: all 4 configs failed with large, mutually-inconsistent diffs
+  that also differed between HOST and HIP runs of *both* "actual" and "expected", proof of genuine
+  non-determinism rather than a marshalling bug.
+- **`Crop`, `SSDRandomCrop`, `RandomCrop`, `RandomResizedCrop`**: these route through
+  `RocalRandomCropParam`/`parameter_random_crop.cpp`, which does area-factor/aspect-ratio sampling
+  with apparent rejection-sampling retries — the number of RNG draws is not a fixed,
+  statically-known count the way it is for the other 25 ops, so `SeededDrawSequence`'s
+  index-then-increment replication doesn't straightforwardly apply. Not yet investigated further;
+  each has an explicit-parameter `*Fixed` sibling that is already ported.
 
 Two more turned out to belong in this same bucket despite initially looking in-scope — their
 `resize_w`/`resize_h`-only call signature doesn't advertise randomness the way `angle = NULL`
