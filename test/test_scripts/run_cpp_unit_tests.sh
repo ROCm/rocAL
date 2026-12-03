@@ -278,7 +278,7 @@ do
         run_unit_test 22 "$caffe_classification_path" "${output_path}SNPNoise_${rgb_name[$rgb]}_${device_name}" $width $height 13 $device $rgb 1 $display
         run_unit_test 23 "$caffe2_classification_path" "${output_path}Snow_${rgb_name[$rgb]}_${device_name}" $width $height 14 $device $rgb 1 $display
         # one_hot_labels=1000 (not 1): this dataset's real labels go up to at least 9 (see
-        # TESTING.md "Validation evidence" -- empirically confirmed; 1000 matches the
+        # test/TESTING.md "Validation evidence" -- empirically confirmed; 1000 matches the
         # convention tests/python_api/tf_classification_reader.py already uses for this
         # same data). The legacy testAllScripts.sh passes 1 here, which crashes
         # (rocalGetOneHotImageLabels throws) the moment a real label >= 1 appears; that
