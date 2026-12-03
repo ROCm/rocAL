@@ -167,13 +167,13 @@ dropped.
 
 Of `unit_tests.cpp`'s original 29 random-parameter cases (calls that default a parameter to
 `NULL`, or otherwise pick one internally at random every run, with no way for a caller to pin it
-to a specific value), 25 are now ported and compared for real against a live RPP oracle, via a
+to a specific value), 27 are now ported and compared for real against a live RPP oracle, via a
 second oracle-construction strategy (Option A, below) layered on top of the `DecodeFixture`/
-`RunOp`/`CallRpp` machinery the rest of this suite already uses. 4 remain deferred.
+`RunOp`/`CallRpp` machinery the rest of this suite already uses. 2 remain deferred.
 
 **Option A: independently replicate the seeded draw inside the test, instead of reading it back
 from rocAL.** `rocalSetSeed(0)` is already the default (`master_graph.cpp`), so every one of these
-25 ops' `ParameterVX<T>` members draws from a deterministic `std::mt19937` stream seeded via
+27 ops' `ParameterVX<T>` members draws from a deterministic `std::mt19937` stream seeded via
 `std::seed_seq{0}` — the exact same construction `ParameterFactory::set_seed()` performs. Rather
 than add a way to read that drawn value back out of rocAL's internals (**Option B**, rejected),
 `test/cpp/src/framework/seeded_random.hpp` independently re-derives it: `SeededDrawSequence`
@@ -190,14 +190,28 @@ everywhere else) or adding new public API surface to rocAL purely to serve a tes
 out of scope for a test-only change. Option A stays entirely inside the test and needs nothing
 from rocAL beyond the already-public `rocalSetSeed`.
 
-The 25 ops ported this way: `Rotate`, `ColorTemp`, `Vignette`, `Exposure`, `Hue`, `Saturation`,
+The 27 ops ported this way: `Rotate`, `ColorTemp`, `Vignette`, `Exposure`, `Hue`, `Saturation`,
 `NonLinearBlend`, `GaussianFilter`, `Posterize`, `Solarize`, `ColorCast`,
 `JpegCompressionDistortion`, `Blend`, `ShotNoise`, `Rain`, `Jitter`, `Fog`, `Brightness`,
-`GaussianNoise`, `Snow`, `ColorJitter`, `ColorTwist`, `SnPNoise`, `WarpAffine`, `Water` — each in
-its own `test/cpp/src/tests/*_test.cpp` (e.g. `rotate_test.cpp`), named `*Test.MatchesSeededDraw`
-to distinguish it from its `*Fixed` sibling's `*FixedTest.Correctness`.
+`GaussianNoise`, `Snow`, `ColorJitter`, `ColorTwist`, `SnPNoise`, `WarpAffine`, `Water`, `Crop`,
+`RandomCrop` — each in its own `test/cpp/src/tests/*_test.cpp` (e.g. `rotate_test.cpp`), named
+`*Test.MatchesSeededDraw` to distinguish it from its `*Fixed` sibling's `*FixedTest.Correctness`.
 
-A few things this pass found or confirmed along the way, beyond just porting the 25:
+`Crop` and `RandomCrop` were ported in a later follow-on pass than the other 25, once it became
+clear they don't actually belong in the same bucket as `SSDRandomCrop`/`RandomResizedCrop` below
+(see that section) — both use `n=1`-image batch configs rather than this suite's usual
+`kDefaultSize` (2 images), since their crop width/height are drawn independently per image, and
+`CallRpp`'s single shared ROI/destination-size overload only supports one crop box per
+comparison; see `crop_test.cpp`/`random_crop_test.cpp`'s own header comments for the full
+`n=1` rationale and `RandomCrop`'s rejection-sampling replication (a new `SeededUniformStream<T>`
+primitive in `seeded_random.hpp`, for the variable-length draw sequence a fixed-`batchSize`
+`ReplicateUniformDrawArray` can't express). Both also needed a framework fix neither of the other
+25 did: `rocalCrop`/`rocalRandomCrop`'s (non-`Fixed`) output tensor is never resized to the
+computed crop box (unlike `rocalCropFixed`/`rocalCropResizeFixed`), so the real output comes back
+padded to the full decode size with the actual crop content only in its top-left corner —
+`tensor_setup.hpp`'s new `ExtractTopLeft` helper pulls that sub-rectangle out before comparing.
+
+A few things this pass found or confirmed along the way, beyond just porting the 27:
 
 - **`Water` has no pre-existing `*Fixed` sibling** — despite this file's older text claiming every
   deferred op "has an explicit-parameter `*Fixed` sibling that *is* ported" (true for the other
@@ -222,8 +236,17 @@ A few things this pass found or confirmed along the way, beyond just porting the
   Tracked as `skip_list.hpp`'s `WarpAffineTest_hetero` entry (all 4 `WarpAffineTest` configs, both
   HOST and HIP). `WarpAffineTest` is ported and its own seeded-draw logic is correct; this is a
   genuine product-side defect, same treatment as `TensorMin`/`TensorMax`'s HIP crash below.
+- **A genuine, newly-discovered `RandomCrop` HOST-backend defect** was surfaced by this seed's
+  drawn crop box: `actual` reproducibly comes back with a minority of pixels left at an unwritten
+  fill value (zero) that the independent `rppt_crop` oracle fills correctly, on HOST only — HIP
+  matches exactly. Extensively isolated before concluding genuine (ruling out the box's own
+  geometry, `RandomCropNode` vs `CropNode` as node types, and rejection-sampling attempt count,
+  in that order — see `skip_list.hpp`'s `RandomCropTest_host` entry for the full isolation
+  writeup). Tracked there (`RandomCropTest`'s HOST configs, both colors); HIP stays covered.
+  `RandomCropTest` is ported and its own seeded-draw/rejection-sampling replication logic is
+  independently confirmed correct (matches HIP's real output exactly).
 
-4 ops remain deferred:
+2 ops remain deferred:
 
 - **`Spatter`**: `rppt_spatter`'s kernel seeds its own `std::mt19937` from `std::random_device`
   internally, with no seed parameter in its signature at all (contrast with
@@ -233,12 +256,27 @@ A few things this pass found or confirmed along the way, beyond just porting the
   empirically before being excluded: all 4 configs failed with large, mutually-inconsistent diffs
   that also differed between HOST and HIP runs of *both* "actual" and "expected", proof of genuine
   non-determinism rather than a marshalling bug.
-- **`Crop`, `SSDRandomCrop`, `RandomCrop`, `RandomResizedCrop`**: these route through
-  `RocalRandomCropParam`/`parameter_random_crop.cpp`, which does area-factor/aspect-ratio sampling
-  with apparent rejection-sampling retries — the number of RNG draws is not a fixed,
-  statically-known count the way it is for the other 25 ops, so `SeededDrawSequence`'s
-  index-then-increment replication doesn't straightforwardly apply. Not yet investigated further;
-  each has an explicit-parameter `*Fixed` sibling that is already ported.
+- **`SSDRandomCrop`, `RandomResizedCrop`**: no seed exposed, same bucket as `Spatter` above —
+  confirmed by reading each one's own seeding path directly, not assumed from a shared base class
+  (an earlier pass of this investigation incorrectly assumed both belonged in the same bucket as
+  `Crop`/`RandomCrop` above, since all four superficially route through "the crop param
+  machinery"; that assumption didn't survive reading the actual source and is corrected here):
+  - `SSDRandomCropNode::update_node()` (`node_ssd_random_crop.cpp`) builds a fresh
+    `std::mt19937 gen(rd())` from `std::random_device` on *every call*, completely bypassing
+    `rocalSetSeed`/`ParameterFactory`'s seeded sequence — there is nothing for `SeededDrawSequence`
+    to replicate. It also runs an unbounded `while(true)` retry loop gated on ground-truth
+    bounding-box IoU checks, not the fixed-attempt-count pattern `RandomCrop` uses.
+  - `RandomResizedCrop` (`rocalRandomResizedCrop`) does *not* actually go through
+    `RocalRandomCropParam` the way `RandomCrop` does, despite the similar name — it builds a
+    `RocalRandomCropDecParam` (`parameter_random_crop_decoder.cpp`) instead, whose
+    `generate_random_seeds()` calls `ParameterFactory::instance()->generate_seed()`
+    (`parameter_factory.cpp`: `std::random_device rd; _seed = rd();`), a completely separate,
+    `std::random_device`-backed seed path that `rocalSetSeed` never touches (confirmed directly:
+    `rocalSetSeed` only ever calls `ParameterFactory::set_seed()`, never `generate_seed()`).
+
+  Both are structurally non-deterministic the same way `Spatter` is, for an unrelated reason in
+  each case (bypassed-seed vs separate-seed-path) — not a fixed-vs-variable-draw-count problem,
+  which turned out to be a solvable harness problem (`RandomCrop` above), not a blocker.
 
 Two more turned out to belong in this same bucket despite initially looking in-scope — their
 `resize_w`/`resize_h`-only call signature doesn't advertise randomness the way `angle = NULL`
