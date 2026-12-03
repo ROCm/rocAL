@@ -28,8 +28,8 @@ existing `tests/` test binaries and sources unmodified.
 ```bash
 export ROCAL_DATA_PATH=<path containing a rocal_data/ directory, e.g. MIVisionX-data>
 
-test/cpp_api/run_unit_tests.sh <device: 0=host/1=hip/2=both> <color: 0=gray/1=rgb/2=both>
-test/python_api/run_unit_tests.sh <device: 0=host/1=hip/2=both> <color: 0=gray/1=rgb/2=both>
+test/test_scripts/run_cpp_unit_tests.sh <device: 0=host/1=hip/2=both> <color: 0=gray/1=rgb/2=both>
+test/test_scripts/run_python_unit_tests.sh <device: 0=host/1=hip/2=both> <color: 0=gray/1=rgb/2=both>
 ```
 
 Both scripts run `set -e -o pipefail`: a build failure, a crashed test invocation, or any other
@@ -105,9 +105,9 @@ Phase/Bitwise kernels themselves have zero entries in RPP's skip list. The real 
 (RPP's skip list does not flag nearest-neighbour rotation at this angle); that edit is out of
 scope for this non-invasive Phase 0 pass and is left as a recommended follow-up.
 
-## Closing Phase 0: making `test/cpp_api/run_unit_tests.sh` actually completable
+## Closing Phase 0: making `test/test_scripts/run_cpp_unit_tests.sh` actually completable
 
-Running `run_unit_tests.sh` end-to-end for the first time (previously impossible — see next
+Running `run_cpp_unit_tests.sh` end-to-end for the first time (previously impossible — see next
 section) surfaced two more things, both investigated and resolved before Phase 0 closed:
 
 - **`set -e` abort on `unit_tests.cpp`'s own deliberate "not applicable" exits.** `unit_tests.cpp`
@@ -124,7 +124,7 @@ section) surfaced two more things, both investigated and resolved before Phase 0
   every case that reads `tf_classification_path`) pass `one_hot_labels=1`, but the real dataset's
   labels go up to at least 9 — empirically confirmed by raising the value until the crash stopped.
   `tests/python_api/tf_classification_reader.py` already uses `num_classes=1000` for this exact
-  same data; `run_unit_tests.sh` now passes `1000` for both invocations to match, and both run
+  same data; `run_cpp_unit_tests.sh` now passes `1000` for both invocations to match, and both run
   cleanly across host/hip and gray/rgb. This is a test-driver parameter bug (same literal value in
   the legacy `testAllScripts.sh`, never caught because that script never checks exit codes) — not
   a rocAL or RPP defect, and not something that needed a skip-list entry.
