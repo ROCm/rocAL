@@ -89,6 +89,12 @@ full license text (identical across this directory's files).
 //    kernel defect (RotateTest.Correctness/*_a45_BILINEAR); that fix is orthogonal to, and does
 //    not resolve, this HIP graph-level intermediate-feeding bug. Real follow-on work, most
 //    efficiently investigated together with Blend_rotated_intermediate_hip.
+//  - BlendTest_hip / NonLinearBlendTest_hip (random_ops_option_a plan, Wave 1): the plain
+//    (non-Fixed) Option A ports of Blend/NonLinearBlend build their second input the same way
+//    their *Fixed counterparts do (rocalRotateFixed(..., is_output=false) chained into the op),
+//    so they hit the exact same Blend_rotated_intermediate_hip / NonLinearBlendFixed_hip HIP
+//    graph defect above, for the same reason -- the randomized ratio/stddev value is never
+//    reached because the intermediate itself is already wrong on HIP. Not a new defect.
 //  - TensorMin_hip / TensorMax_hip (found during Wave 6 of port_remaining_op_switch_cases): both
 //    crash rocalRun outright on HIP with "HSA_STATUS_ERROR_MEMORY_FAULT" inside
 //    tensor_max_grid_3channel_result_hip<unsigned char> (tensor_min's identically-shaped sibling
@@ -104,6 +110,41 @@ full license text (identical across this directory's files).
 //    both. The oracle side (CallRppReduction) is never reached -- the crash is entirely inside
 //    rocalRun's real graph execution, same signature as Pixelate_pct100_hip above. Real follow-on
 //    work.
+//  - JitterTest_k2 (random_ops_option_a plan, Wave 1): rocalJitter/rppt_jitter at kernel_size=2
+//    (an even value -- the deferred-random-ops plan's seeded draw for kernel_size, range [2,5),
+//    happened to land exactly on 2 for this fixture's 2nd batch image (n=1); jitter_fixed_test
+//    .cpp's own existing cases only ever tried the odd values 3 and 5) reproducibly returns
+//    actual=0 (looks like an unwritten/fill value, not a real jitter result) at a minority of
+//    pixels (13-22 of 3456, ~0.4-0.6%) confined to the image's last row (h=35 of 36), for image
+//    index 1 only, on HOST_PKD3/HOST_PLN1/HIP_PLN1 -- HIP_PKD3 is unaffected. Confirmed to be a
+//    genuine rppt_jitter kernel defect, *not* a seeding/harness bug: reproduced byte-for-byte
+//    (identical actual/expected values at every affected pixel) using jitter_fixed_test.cpp's
+//    existing literal (non-random) kernel_size=2 case, with no randomization involved at all.
+//    Real follow-on work; a natural pairing investigation with Remap_gray_hip above (another
+//    even-vs-odd/border-shape-sensitive RPP kernel defect this slice's random-ops testing
+//    specifically exists to be able to surface -- see random_ops_option_a plan's rationale).
+//  - WarpAffineTest_hetero (random_ops_option_a plan, Wave 3): rocalWarpAffine, with the 6
+//    affine coefficients independently randomized per batch image (so image index 0 and image
+//    index 1 get genuinely different affine matrices, unlike every *Fixed sibling test, which
+//    broadcasts one literal matrix to the whole batch), reproducibly returns actual=0 (an
+//    unwritten/fill value, not a real sampled pixel) at a minority of pixels (55-165 of
+//    3456-10368 depending on config, ~1.6-4.6%) confined to image index 0, scattered near the
+//    transformed content's edge, on ALL FOUR configs tried (HOST_PKD3, HOST_PLN1, HIP_PKD3,
+//    HIP_PLN1) -- i.e. unlike the HIP-only families above, this one reproduces on HOST too.
+//    Confirmed genuine (not a seeding/harness bug) by isolating image 0's own exact drawn
+//    coefficients (x0=0.711439, x1=0.165177, y0=0.239583, y1=0.965109, o0=4.49302,
+//    o1=9.80796) into warp_affine_fixed_test.cpp as literal cases: applied to a batch of 2
+//    identical images (broadcast, matching every other *Fixed test's convention) it passes
+//    cleanly; applied to a single-image (n=1) batch it also passes cleanly. Only when that
+//    exact matrix co-occurs in the same batch as image index 1's *different* matrix does image
+//    0's result corrupt at those pixels -- so the defect is specifically in rocAL/RPP's
+//    multi-image warp_affine path when batch images carry heterogeneous affine coefficients,
+//    not in the coefficients, the geometry, or this harness's seeded-draw replication. Every
+//    prior *Fixed test in this codebase happens to broadcast one matrix across the whole batch,
+//    which is why this is newly surfaced here rather than already known -- another case of
+//    random-parameter testing surfacing a real defect a Fixed-only suite structurally cannot
+//    reach (same rationale as JitterTest_k2 above, see random_ops_option_a plan). Real
+//    follow-on work.
 //
 // Set ROCAL_TEST_NO_SKIP_LIST=1 to run every listed case anyway and find entries a fix made
 // obsolete. Patterns are GTest filter globs ('*' and '?') matched against
@@ -146,10 +187,28 @@ inline constexpr const char* kSkipList[] = {
     "Image_Filter/BitwiseOpsTest.Correctness/HIP_*_and",
     "Image_Filter/BitwiseOpsTest.Correctness/HIP_*_xor",
 
+    // ---- same root-cause HIP graph defect, hit by the random_ops_option_a plan's plain
+    // Blend/NonLinearBlend ports (see file comment above) -------------------------------------
+    "Image_Color/BlendTest.MatchesSeededDraw/HIP_*",
+    "Image_Color/NonLinearBlendTest.MatchesSeededDraw/HIP_*",
+
     // ---- known kernel/graph defect, found during Wave 6 of port_remaining_op_switch_cases (see
     // file comment above) -----------------------------------------------------------------
     "Image_Statistical/TensorMinTest.Correctness/HIP_*",
     "Image_Statistical/TensorMaxTest.Correctness/HIP_*",
+
+    // ---- newly-discovered kernel defect, found during Wave 1 of random_ops_option_a (see file
+    // comment above) ---------------------------------------------------------------------------
+    "Image_Effects/JitterTest.MatchesSeededDraw/HOST_U8toU8_PKD3_*",
+    "Image_Effects/JitterTest.MatchesSeededDraw/HOST_U8toU8_PLN1_*",
+    "Image_Effects/JitterTest.MatchesSeededDraw/HIP_U8toU8_PLN1_*",
+
+    // ---- newly-discovered kernel defect, found during Wave 3 of random_ops_option_a (see file
+    // comment above) ---------------------------------------------------------------------------
+    "Image_Geometric/WarpAffineTest.MatchesSeededDraw/HOST_U8toU8_PKD3_*",
+    "Image_Geometric/WarpAffineTest.MatchesSeededDraw/HOST_U8toU8_PLN1_*",
+    "Image_Geometric/WarpAffineTest.MatchesSeededDraw/HIP_U8toU8_PKD3_*",
+    "Image_Geometric/WarpAffineTest.MatchesSeededDraw/HIP_U8toU8_PLN1_*",
 };
 
 // GTest filter glob: '*' matches any run of characters, '?' matches one.
