@@ -152,3 +152,87 @@ section) surfaced two more things, both investigated and resolved before Phase 0
   by this work.
 - Reader/loader semantics, the Python iterator paths, and API-contract tests are not covered —
   that is Phases 2-5 of the full revamp plan.
+
+## `test/cpp/` (Phase 1): deferred ops
+
+`test/cpp/` (singular, GTest-based — strictly separate from the `tests/`/`test/` trees described
+above, which stay plural throughout) ports `unit_tests.cpp`'s switch cases into `TEST_P` suites
+with a live RPP-oracle comparison (`DecodeFixture`/`RunOp`/`CallRpp` — see
+`test/cpp/src/framework/tensor_setup.hpp`) instead of image-diffing against a stored golden. As
+of the "port remaining op switch cases" pass, the following are deliberately *not* ported, each
+for a reason specific to its group below — not silently dropped.
+
+### Random-parameter ops — no number to hand the oracle
+
+These rocAL calls default a parameter to `NULL` (or otherwise pick one internally at random every
+run), with no way for a caller — or this oracle's direct `rppt_*` comparison — to pin it to a
+specific value. Testing these needs a different, CPU-vs-GPU backend-equivalence oracle that does
+not exist yet; no new oracle is designed by this pass:
+
+`Rotate`, `Brightness`, `Blend`, `WarpAffine`, `Vignette`, `Jitter`, `SnPNoise`, `Snow`, `Rain`,
+`ColorTemp`, `Fog`, `Exposure`, `Hue`, `Saturation`, `ColorTwist`, `Crop`, `SSDRandomCrop`,
+`RandomCrop`, `RandomResizedCrop`, `ColorCast`, `NonLinearBlend`, `GaussianFilter`,
+`GaussianNoise`, `ShotNoise`, `Spatter`, `ColorJitter`, `Water`, `JpegCompressionDistortion`,
+`Posterize`, `Solarize` (29 cases). Each has an explicit-parameter `*Fixed` sibling that *is*
+ported and compared for real against its own `rppt_*` oracle (e.g. `BrightnessFixed`,
+`RotateFixed`).
+
+Two more turned out to belong in this same bucket despite initially looking in-scope — their
+`resize_w`/`resize_h`-only call signature doesn't advertise randomness the way `angle = NULL`
+etc. do, but their crop/mirror placement is picked internally all the same (confirmed directly
+from `unit_tests.cpp`); their own `Fixed` siblings, which take explicit placement parameters, are
+ported instead:
+
+- `CropResize` (case 1, `rocalCropResize`) — `CropResizeFixed` (case 30) is ported instead.
+- `ResizeCropMirror` (case 27, `rocalResizeCropMirror`) — `ResizeCropMirrorFixed` (case 53) is
+  ported instead.
+
+### Excluded for other reasons — not "no oracle yet", these need an API or kernel change
+
+- **`Nop`** (case 61): `rocalNop`'s own doc comment is explicit about its contract — "A tensor
+  shaped like the input, with undefined contents." There is nothing to verify by design, and no
+  RPP oracle to call against anyway (`NopNode` wraps a bare OpenVX `vxNopNode`, not any
+  `rppt_*` function).
+- **`Log`** (case 92) / **`Log1p`** (case 62): expose no `output_datatype` parameter at all
+  (unlike every other op in `rocal_api_augmentation.h`) and are FP32-only internally — a U8
+  input's log is a tiny float range, which this slice's U8-only `HostTensor`/comparator machinery
+  (`tensor_setup.hpp`, `compare.hpp`) cannot represent. Needs a float-output `HostTensor` variant
+  to test at all (a smaller version of the same gap `rppt_tensor_mean`/`stddev` already needed
+  Wave 6's `ReductionTensor<float>` for).
+- **`SpatterFixed`** (case 91): looks like a normal seeded/deterministic op — same `*Fixed` shape
+  as its Wave 5 siblings (`SnPNoiseFixed`, `GaussianNoiseFixed`, `ShotNoiseFixed`) — but isn't.
+  Confirmed via `rpp/src/modules/tensor/cpu/kernel/spatter.cpp`: `rppt_spatter`'s kernel seeds its
+  own `std::mt19937` from `std::random_device` internally, with no seed parameter anywhere in its
+  signature (contrast with `rppt_salt_and_pepper_noise`/`rppt_gaussian_noise`/`rppt_shot_noise`,
+  which all take an explicit `Rpp32u seed`). Two independent calls — rocAL's real graph output vs.
+  this oracle's direct call — can therefore never be synchronized; confirmed empirically before
+  being removed from this slice: all 4 configs failed with large, mutually-inconsistent diffs
+  that also differed between HOST and HIP runs of *both* "actual" and "expected", proof of genuine
+  non-determinism rather than a marshalling bug. Not a `skip_list.hpp` entry — that mechanism is
+  for reproducible wrong answers, safe to force-run via `ROCAL_TEST_NO_SKIP_LIST=1`; there is no
+  fixed answer here to reproduce. Needs an upstream RPP API change (an exposed seed parameter)
+  before this op can be tested this way at all.
+- **`TensorSum`** (one of the five `rocalTensor*` functions under case 106): `rppt_tensor_sum`
+  always writes 8-byte `Rpp64u` values into its destination array for a U8 source (confirmed in
+  `rpp/src/modules/tensor/rppt_tensor_statistical_operations.cpp`'s dispatch), but
+  `RocalTensorOutputType` (`rocal_api_types.h`) tops out at 4-byte types (FP32/UINT32/INT32) —
+  there is no 64-bit option. Any output_datatype rocAL can be asked to allocate for this op is
+  therefore half the size RPP actually writes into it: a real 2x buffer overflow if this result
+  is ever fetched (`is_output=true`), not merely a wrong-value defect — and this is true on *both*
+  sides of what this slice's usual comparison would be, including this oracle's own
+  `CallRppReduction` helper, not just rocAL's real graph. Confirmed via `grep` that
+  `unit_tests.cpp`'s case 106 (the only call site for `rocalTensorSum` in the whole repo) always
+  passes `is_output=false`, so this was never actually exercised before. Not safe to route through
+  `skip_list.hpp`'s usual `ROCAL_TEST_NO_SKIP_LIST` escape hatch (that's meant to be safe to
+  force-run; this isn't) — see `test/cpp/src/tests/tensor_sum_test.cpp`'s own unconditional
+  `GTEST_SKIP()` and its header comment for the full writeup. `TensorMin`/`Max`/`Mean`/`StdDev`
+  (the other four functions under case 106) *are* ported and compared for real against their own
+  `rppt_tensor_*` oracles; `TensorMin`/`Max` additionally have a confirmed, unrelated HIP-only
+  kernel/graph crash tracked as a normal `skip_list.hpp` entry (`TensorMinTest`/`TensorMaxTest`,
+  `HIP_*`) — that one *is* a reproducible wrong-answer-shaped defect (a crash, consistently, same
+  as `Pixelate_pct100_hip`), just not a buffer-overflow-on-both-sides one like `TensorSum`'s.
+
+None of the above is acted on further here, per the port_remaining_op_switch_cases plan's own
+scope (`tests/`'s pre-existing golden-image-based coverage of several of these, e.g. `Snow`,
+`Rain`, `SNPNoise`, is unaffected and already described earlier in this file) — this section
+exists so the full list is written down once, in one place, rather than silently dropped.
