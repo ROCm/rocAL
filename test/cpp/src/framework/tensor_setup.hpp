@@ -23,6 +23,7 @@ full license text (identical across this directory's files).
 #include <rocal_api_data_transfer.h>
 #include <rocal_api_info.h>
 #include <rocal_api_meta_data.h>
+#include <rocal_api_parameters.h>
 #include <rocal_api_tensor.h>
 #include <rocal_api_types.h>
 #include <rpp/rpp.h>
@@ -36,6 +37,7 @@ full license text (identical across this directory's files).
 
 #include "backend_memory.hpp"
 #include "config_param.hpp"
+#include "seeded_random.hpp"
 
 namespace rocaltest {
 
@@ -87,6 +89,14 @@ class RocalPipeline {
         ctx_ = rocalCreate(cfg.size.n, process_mode(cfg.backend), /*gpu_id=*/0,
                            /*cpu_thread_count=*/1, /*prefetch_queue_depth=*/2, ROCAL_UINT8);
         if (ctx_ == nullptr) throw std::runtime_error("rocalCreate failed");
+        // rocalCreate's own MasterGraph constructor already calls
+        // ParameterFactory::instance()->set_seed(0) unconditionally (master_graph.cpp) -- this
+        // call is only to be explicit/robust about it (e.g. if kSeed is ever changed), and must
+        // happen here, before add_reader()/any node is constructed, since every ParameterVX
+        // member's construction consumes a std::seed_seq sub-seed -- see seeded_random.hpp. This
+        // is a no-op for every *Fixed test (same already-reset idx=0 either way); only the
+        // random-variant (Option A) tests actually depend on this ordering.
+        rocalSetSeed(kSeed);
     }
 
     ~RocalPipeline() {
