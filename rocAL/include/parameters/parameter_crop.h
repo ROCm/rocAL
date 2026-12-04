@@ -21,6 +21,9 @@ THE SOFTWARE.
 */
 
 #pragma once
+#include <algorithm>
+#include <string>
+#include "pipeline/exception.h"
 #include "pipeline/graph.h"
 
 #include "parameters/parameter_factory.h"
@@ -55,11 +58,18 @@ class CropParam {
         in_roi = roi;
     }
     void set_random() { _random = true; }
+    // The anchors are fractions of the free space, 0 is the left or top edge and 1 the right or
+    // bottom edge. A value outside [0, 1] is rejected, so a caller that still passes a pixel offset
+    // fails instead of getting a crop at the wrong place. The tolerance only absorbs float rounding.
     void set_fixed_crop(float anchor_x, float anchor_y) {
+        constexpr float tolerance = 1e-6f;
+        auto in_range = [](float anchor) { return anchor >= -tolerance && anchor <= 1.0f + tolerance; };  // false for NaN
+        if (!in_range(anchor_x) || !in_range(anchor_y))
+            THROW("The crop position must be a fraction between 0 and 1, got (" + std::to_string(anchor_x) + ", " + std::to_string(anchor_y) + ")")
         _is_fixed_crop = true;
         _random = false;
-        _crop_anchor[0] = anchor_x;
-        _crop_anchor[1] = anchor_y;
+        _crop_anchor[0] = std::clamp(anchor_x, 0.0f, 1.0f);
+        _crop_anchor[1] = std::clamp(anchor_y, 0.0f, 1.0f);
     }
     void set_x_drift_factor(Parameter<float> *x_drift);
     void set_y_drift_factor(Parameter<float> *y_drift);

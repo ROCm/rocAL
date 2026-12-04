@@ -72,21 +72,14 @@ void CropNode::update_node() {
 void CropNode::init(unsigned int crop_h, unsigned int crop_w, float x_drift, float y_drift) {
     _crop_param->crop_w = crop_w;
     _crop_param->crop_h = crop_h;
-    _crop_param->x1 = x_drift;
-    _crop_param->y1 = y_drift;
-    FloatParam *x_drift_param = ParameterFactory::instance()->create_single_value_float_param(x_drift);
-    FloatParam *y_drift_param = ParameterFactory::instance()->create_single_value_float_param(y_drift);
-    _crop_param->set_x_drift_factor(core(x_drift_param));
-    _crop_param->set_y_drift_factor(core(y_drift_param));
+    // x_drift and y_drift are fractions of the free space: 0 is the left or top edge, 1 is the
+    // right or bottom edge. They are clamped in RocalCropParam::fill_crop_dims().
+    _crop_param->set_fixed_crop(x_drift, y_drift);
 }
 
 // This init is used only for centre crop
 void CropNode::init(unsigned int crop_h, unsigned int crop_w) {
-    _crop_param->crop_w = crop_w;
-    _crop_param->crop_h = crop_h;
-    _crop_param->x1 = 0;
-    _crop_param->y1 = 0;
-    _crop_param->set_fixed_crop(0.5, 0.5);  // for center_crop
+    init(crop_h, crop_w, 0.5f, 0.5f);
 }
 
 void CropNode::init(FloatParam *crop_h_factor, FloatParam *crop_w_factor, FloatParam *x_drift, FloatParam *y_drift) {

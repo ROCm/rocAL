@@ -234,7 +234,7 @@ int test(int test_case, const char* path, int rgb, int processing_device, int wi
             std::cout << "Running rocalCropMirrorNormalize" << std::endl;
             std::vector<float> mean;
             std::vector<float> std_dev;
-            rocalCropMirrorNormalize(handle, tensor0, 200, 200, 50, 50, mean, std_dev, true);
+            rocalCropMirrorNormalize(handle, tensor0, 200, 200, 0.5, 0.5, mean, std_dev, true);
         } break;
         case 26: {
             std::cout << "Running rocalCrop " << std::endl;
