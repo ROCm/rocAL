@@ -805,8 +805,8 @@ def crop_mirror_normalize(*inputs, crop=[0, 0], crop_pos_x=0.5, crop_pos_y=0.5,
 
         @param inputs                                                                 the input image passed to the augmentation
         @param crop (list of ints, optional, default = [0, 0])                        list containing the crop dimensions of the cropped image
-        @param crop_pos_x (float, optional, default = 0.5)                            horizontal position of the crop, from 0.0 (left edge) to 1.0 (right edge); values outside [0, 1] are clamped
-        @param crop_pos_y (float, optional, default = 0.5)                            vertical position of the crop, from 0.0 (top edge) to 1.0 (bottom edge); values outside [0, 1] are clamped
+        @param crop_pos_x (float, optional, default = 0.5)                            horizontal position of the crop, from 0.0 (left edge) to 1.0 (right edge); a value outside [0, 1] raises an error
+        @param crop_pos_y (float, optional, default = 0.5)                            vertical position of the crop, from 0.0 (top edge) to 1.0 (bottom edge); a value outside [0, 1] raises an error
         @param crop_w (int, optional, default = 0)                                    crop width
         @param crop_h (int, optional, default = 0)                                    crop height
         @param mean (list of floats, optional, default = [0.0])                       mean used for normalization
@@ -885,8 +885,8 @@ def crop(*inputs, crop=[0, 0], crop_pos_x=0.5, crop_pos_y=0.5, crop_pos_z=0.5,
 
         @param inputs                                                                 the input image passed to the augmentation
         @param crop (list of ints, optional, default = [0, 0])                        list containing the crop dimensions of the cropped image
-        @param crop_pos_x (float, optional, default = 0.5)                            horizontal position of the crop, from 0.0 (left edge) to 1.0 (right edge); values outside [0, 1] are clamped
-        @param crop_pos_y (float, optional, default = 0.5)                            vertical position of the crop, from 0.0 (top edge) to 1.0 (bottom edge); values outside [0, 1] are clamped
+        @param crop_pos_x (float, optional, default = 0.5)                            horizontal position of the crop, from 0.0 (left edge) to 1.0 (right edge); a value outside [0, 1] raises an error
+        @param crop_pos_y (float, optional, default = 0.5)                            vertical position of the crop, from 0.0 (top edge) to 1.0 (bottom edge); a value outside [0, 1] raises an error
         @param crop_pos_z (float, optional, default = 0.5)                            crop_z position used for crop generation
         @param crop_w (int, optional, default = 0)                                    crop width
         @param crop_h (int, optional, default = 0)                                    crop height

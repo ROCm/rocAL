@@ -1230,8 +1230,8 @@ extern "C" RocalTensor ROCAL_API_CALL rocalColorTwistFixed(RocalContext context,
  * \param [in] input Input Rocal tensor
  * \param [in] crop_height height of the crop in pixels
  * \param [in] crop_width width of the crop in pixels
- * \param [in] start_x horizontal position of the crop as a fraction of the space left beside it: 0.0 is the left edge, 0.5 the centre and 1.0 the right edge. Values outside [0, 1] are clamped and NaN is rejected
- * \param [in] start_y vertical position of the crop as a fraction of the space left above and below it: 0.0 is the top edge, 0.5 the centre and 1.0 the bottom edge. Values outside [0, 1] are clamped and NaN is rejected
+ * \param [in] start_x horizontal position of the crop as a fraction of the space left beside it: 0.0 is the left edge, 0.5 the centre and 1.0 the right edge. A value outside [0, 1], or NaN, is rejected with an error
+ * \param [in] start_y vertical position of the crop as a fraction of the space left above and below it: 0.0 is the top edge, 0.5 the centre and 1.0 the bottom edge. A value outside [0, 1], or NaN, is rejected with an error
  * \param [in] mean mean value (specified for each channel) for tensor normalization
  * \param [in] std_dev standard deviation value (specified for each channel) for tensor normalization
  * \param [in] is_output is the output tensor part of the graph output
@@ -1285,8 +1285,8 @@ extern "C" RocalTensor ROCAL_API_CALL rocalCrop(RocalContext context, RocalTenso
  * \param [in] crop_height height of the crop in pixels
  * \param [in] crop_depth depth of the crop, must be non-zero. Not otherwise used
  * \param [in] is_output is the output tensor part of the graph output
- * \param [in] crop_pos_x horizontal position of the crop as a fraction of the space left beside it: 0.0 is the left edge, 0.5 the centre and 1.0 the right edge. Values outside [0, 1] are clamped and NaN is rejected
- * \param [in] crop_pos_y vertical position of the crop as a fraction of the space left above and below it: 0.0 is the top edge, 0.5 the centre and 1.0 the bottom edge. Values outside [0, 1] are clamped and NaN is rejected
+ * \param [in] crop_pos_x horizontal position of the crop as a fraction of the space left beside it: 0.0 is the left edge, 0.5 the centre and 1.0 the right edge. A value outside [0, 1], or NaN, is rejected with an error
+ * \param [in] crop_pos_y vertical position of the crop as a fraction of the space left above and below it: 0.0 is the top edge, 0.5 the centre and 1.0 the bottom edge. A value outside [0, 1], or NaN, is rejected with an error
  * \param [in] crop_pos_z unused
  * \param [in] output_layout the layout of the output tensor
  * \param [in] output_datatype the data type of the output tensor
