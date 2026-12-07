@@ -169,6 +169,97 @@ class SeededUniformStream {
     std::mt19937 generator_;
 };
 
+// For UniformDistribution/NormalDistribution (test_coverage_for_3_non-rpp_ops plan): these two
+// ops don't go through ParameterVX at all -- UniformDistributionNode::init()/
+// NormalDistributionNode::init() (node_uniform_distribution.cpp/node_normal_distribution.cpp)
+// call ParameterFactory::instance()->get_seed_from_seedsequence() directly, exactly once, to get
+// ONE int64_t seed (so SeededDrawSequence::next() above already gives the right value for these
+// ops too -- nothing new needed for that half). What's different is what they do with that single
+// seed: they feed it into a BatchRNG<std::mt19937> (rocAL/include/pipeline/commons.h), which
+// builds *one independent std::mt19937 per batch sample*, not one shared generator -- then draw a
+// real std::uniform_real_distribution<float>/std::normal_distribution<float> from each sample's
+// own generator, once per processed batch.
+//
+// BatchRngReplica mirrors BatchRNG<std::mt19937>'s constructor exactly (commons.h): seed a
+// std::seed_seq with the single int64_t seed, generate batch_size*state_size uint32_t values,
+// then slice that into batch_size groups of state_size and construct one std::mt19937 per sample
+// from its own std::seed_seq over its slice. state_size=4 matches BatchRNG's own default and is
+// also what UniformDistributionNode/NormalDistributionNode use (neither overrides it).
+class BatchRngReplica {
+   public:
+    BatchRngReplica(std::int64_t seed, unsigned batchSize, unsigned stateSize = 4) {
+        std::seed_seq seq{seed};
+        std::vector<std::uint32_t> seeds(static_cast<std::size_t>(batchSize) * stateSize);
+        seq.generate(seeds.begin(), seeds.end());
+        rngs_.reserve(batchSize);
+        for (unsigned i = 0; i < batchSize * stateSize; i += stateSize) {
+            std::seed_seq s(seeds.begin() + i, seeds.begin() + i + stateSize);
+            rngs_.emplace_back(s);
+        }
+    }
+
+    std::mt19937& operator[](unsigned sample) { return rngs_[sample]; }
+
+   private:
+    std::vector<std::mt19937> rngs_;
+};
+
+// One-batch-skip quirk, confirmed (not assumed) by tracing master_graph.cpp/node.cpp: create_node()
+// draws once per sample at graph-build time (one draw per sample's BatchRngReplica generator), but
+// that pass is never the one observed in any processed output -- MasterGraph::output_routine()
+// calls update_node_parameters() -> Node::update_parameters() -> the virtual update_node()
+// immediately before *every* _graph->process() call, including the very first one
+// (master_graph.cpp: update_node_parameters() precedes _graph->process() unconditionally; node.cpp:
+// update_parameters() just calls update_node()). So the values actually captured in batch 1's
+// output are update_node()'s first-invocation draws, not create_node()'s -- one draw per sample
+// must be discarded first, the same "wasted first pass" shape kSkipDraws=1 already documents for
+// ParameterVX-based ops above, just applied per-sample here instead of to one shared generator.
+// kDistributionSkipDraws below is that discard count, confirmed empirically (not just inferred
+// from source) the same way kSkipDraws was -- see the plan's own validation step.
+inline constexpr int kDistributionSkipDraws = 1;
+
+// Mirrors UniformDistributionNode::create_node()/update_node()'s per-sample loop exactly: for
+// each sample, discard kDistributionSkipDraws draws from that sample's own generator, then draw
+// one real std::uniform_real_distribution<float>(min, max) value -- the actual standard-library
+// distribution type the node itself uses (unlike ReplicateUniformDrawArray above, which replicates
+// UniformRand<T>'s own hand-rolled rescale formula; this op does not go through UniformRand<T> at
+// all, so std::uniform_real_distribution is used here directly instead).
+inline std::vector<float> ReplicateUniformDistributionBatch(float min, float max,
+                                                             std::int64_t subSeed,
+                                                             unsigned batchSize,
+                                                             int skipDraws = kDistributionSkipDraws) {
+    BatchRngReplica rngs(subSeed, batchSize);
+    std::vector<float> out(batchSize);
+    for (unsigned i = 0; i < batchSize; ++i) {
+        for (int s = 0; s < skipDraws; ++s) {
+            std::uniform_real_distribution<float> discard(min, max);
+            discard(rngs[i]);
+        }
+        std::uniform_real_distribution<float> dist(min, max);
+        out[i] = dist(rngs[i]);
+    }
+    return out;
+}
+
+// Same shape as ReplicateUniformDistributionBatch, for NormalDistributionNode's
+// std::normal_distribution<float>(mean, stddev).
+inline std::vector<float> ReplicateNormalDistributionBatch(float mean, float stddev,
+                                                            std::int64_t subSeed,
+                                                            unsigned batchSize,
+                                                            int skipDraws = kDistributionSkipDraws) {
+    BatchRngReplica rngs(subSeed, batchSize);
+    std::vector<float> out(batchSize);
+    for (unsigned i = 0; i < batchSize; ++i) {
+        for (int s = 0; s < skipDraws; ++s) {
+            std::normal_distribution<float> discard(mean, stddev);
+            discard(rngs[i]);
+        }
+        std::normal_distribution<float> dist(mean, stddev);
+        out[i] = dist(rngs[i]);
+    }
+    return out;
+}
+
 }  // namespace rocaltest
 
 #endif  // ROCAL_TEST_SEEDED_RANDOM_H
