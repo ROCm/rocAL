@@ -313,6 +313,109 @@ ported instead:
 - `ResizeCropMirror` (case 27, `rocalResizeCropMirror`) — `ResizeCropMirrorFixed` (case 53) is
 ported instead.
 
+### No-RPP-oracle ops: `UniformDistribution`, `NormalDistribution`, `PythonFunction`
+
+Three ops the revamp plan flags as structurally different from every op above: there is no
+`rppt_*` kernel for any of them to compare against at all, not merely a parameter that defaults
+to a random pick. `UniformDistribution`/`NormalDistribution` *generate* a random scalar as their
+entire output (not a pixel buffer perturbed by one), and `PythonFunction` runs an arbitrary
+user-supplied callback — neither has, or could have, an independent RPP implementation to call
+as an oracle. `test/cpp/src/tests/uniform_distribution_test.cpp`,
+`normal_distribution_test.cpp`, and `python_function_smoke_test.cpp` cover them with designs
+specific to each, described below.
+
+**`UniformDistribution`/`NormalDistribution`: independently replicate the draw, directly compare
+against it (not against a downstream effect).** Unlike the 27 Option A ops above,
+`UniformDistributionNode`/`NormalDistributionNode` (`node_uniform_distribution.cpp`/
+`node_normal_distribution.cpp`) don't go through `ParameterVX<T>` at all: `init()` calls
+`ParameterFactory::instance()->get_seed_from_seedsequence()` directly, exactly once, to get a
+single `int64_t` seed, then builds a `BatchRNG<std::mt19937>` (`rocal/pipeline/commons.h`) from
+it — one independent `std::mt19937` per batch sample, not one shared generator — and draws a real
+`std::uniform_real_distribution<float>`/`std::normal_distribution<float>` from each sample's own
+generator. `seeded_random.hpp`'s new `BatchRngReplica` mirrors `BatchRNG`'s constructor exactly
+(same `std::seed_seq{seed}` → per-sample `uint32_t` slice → per-sample `std::seed_seq`-seeded
+`std::mt19937`), and `ReplicateUniformDistributionBatch`/`ReplicateNormalDistributionBatch` draw
+from it the same way the real node does. Because the op's output *is* the random value, each
+test compares rocAL's actual output directly against this independently-computed value — the
+first ops in this suite where the raw draw itself, not just a downstream pixel effect, is what
+gets asserted on.
+
+Two rocAL-side API quirks this revealed, both confirmed empirically (not assumed) while writing
+these two tests:
+
+- **The `one-batch-skip` quirk**: confirmed (not merely inferred from source) by cross-checking a
+  standalone reproduction of the node's literal draw sequence against the real pipeline's actual
+  first-batch output. `create_node()` (called once at graph-build time, during `rocalVerify()`)
+  draws once per sample, but that pass is never the one observed in any processed output:
+  `MasterGraph::output_routine()` calls `update_node_parameters()` → the virtual `update_node()`
+  immediately before *every* `_graph->process()` call, including the first
+  (`master_graph.cpp`/`node.cpp`). So the values actually captured in batch 1's output are
+  `update_node()`'s first-invocation draws, one full pass *after* `create_node()`'s — one draw
+  per sample must be discarded first. This is the same "wasted first pass" shape
+  `seeded_random.hpp`'s existing `kSkipDraws=1` already documents for `ParameterVX`-based ops,
+  just applied per-sample here (`kDistributionSkipDraws`) instead of to one shared generator.
+  Confirmed by building and running both tests: with the discard, both ops' replicated values
+  agree with rocAL's real output; without it, they don't (verified by temporarily setting
+  `skipDraws=0`, which reproduces a *completely* different, unrelated-looking value — not a
+  near-miss — ruling out coincidence).
+- **`is_output` is dead on both APIs**: `rocalUniformDistribution`/`rocalNormalDistribution`
+  (`rocal_api_augmentation.cpp`) always create their output tensor via `create_internal_tensor()`,
+  never `create_tensor(info, is_output)` — the one call that actually registers a tensor as a
+  graph output. Passing `is_output=true` to either function is silently ignored; `rocalVerify()`
+  fails with "No output tensors are there, cannot create the pipeline" if that tensor is the
+  pipeline's only one (confirmed by hitting this directly while writing the first version of
+  these tests). Every real caller already works around this the same way (e.g.
+  `tests/cpp_api/audio_tests/audio_tests.cpp`'s resample cases): chain the draw into a second op
+  that does register properly. Both new tests do the same, anchoring through
+  `rocalTensorMulScalar(..., scalar=1.0f)` — IEEE-754 float multiplication by 1.0 is always
+  exact, so this contributes no rounding of its own.
+
+One more empirical finding shaped the final comparison: a strict byte-exact comparison
+(`EXPECT_SCALAR_NEAR(..., kExact)`) initially failed `UniformDistributionTest` by ~1-2 ULPs on
+one of two samples, while the other sample and the entire sibling `NormalDistributionTest` passed
+bit-exactly. Isolated with a standalone diagnostic binary that reproduces the node's exact draw
+sequence outside the test binary entirely: the seed, discard count, and per-sample RNG state are
+all independently confirmed correct (the standalone diagnostic's predicted value matches what the
+replica computes, and most samples across both ops match rocAL's real output bit-for-bit) — the
+remaining few-ULP gap on some samples is cross-translation-unit floating-point rounding
+(`std::uniform_real_distribution<float>`'s `a*b+c` rescale is exactly the shape an `fp-contract`/
+FMA-fusion decision can round differently depending on the surrounding code each translation unit
+happens to generate, even under identical compiler and flags), the same general class
+`kRoundingTolerance` (`tolerance.hpp`) already documents for RPP's own kernels. Both tests use
+`EXPECT_FLOAT_EQ` per sample (GTest's 4-ULP-tolerant float comparison) rather than a strict byte
+comparison for this reason.
+
+Each test also has one extra, non-parameterized `TEST` (`DifferentSeedProducesDifferentDraw`):
+runs the real pipeline twice, once at the default seed and once at `kSeed+1`, and asserts the two
+real outputs differ. This is independent evidence the mechanism is actually seed-sensitive, not a
+restatement of the exact-match test's result — a replication bug that happened to agree with
+rocAL only at one specific seed's draw sequence would still pass the exact-match test, but would
+not make this a meaningful check on its own; comparing two *real* rocAL runs against each other
+here doesn't depend on the replication helper being correct at all.
+
+**`PythonFunction`: thin build-config smoke test only, deferred to a future Python-side phase.**
+`PythonFunctionNode` (`node_python_function.cpp`) is compiled only under `#ifdef
+ROCAL_PYTHON_FUNCTION`, a CMake option that defaults `OFF` (its own comment: enabling it "leaves
+unresolved CPython symbols in librocal.so" unless Python/pybind11 are linked in too). Confirmed
+via `nm -D` on this build's installed `librocal.so`: zero `Py_*`/`PyObject`/`PyCallable`/
+`rocal_process_python_function` symbols present. `rocalPythonFunction`'s real contract — running
+an actual Python callback — is therefore not testable at all on this build; attempting to build a
+contract test for it here would be testing nothing.
+
+What *is* testable, and what `python_function_smoke_test.cpp` covers: that `rocalPythonFunction`
+fails the way the disabled-build guard is supposed to make it fail. The function's `#else` branch
+(compiled on this build) does `THROW("PythonFunction operator is disabled in this build of
+rocAL...")`, caught by `ROCAL_HANDLE_EXCEPTION`, surfaced via `rocalGetStatus()`/
+`rocalGetErrorMessage()` exactly like every other error in this suite — not a crash, not a silent
+no-op returning an unusable tensor. The test asserts the returned tensor is `nullptr`,
+`rocalGetStatus()` is not `ROCAL_OK`, and the error message mentions the expected text. If rocAL
+is ever rebuilt with `-DROCAL_PYTHON_FUNCTION=ON`, this specific test will start failing (for an
+unrelated reason — an invalid placeholder `function_id`, since no real `id(python_function)`
+value exists in a C++-only test binary) and will need revisiting for the newly-enabled build;
+that failure would not mean rocAL itself regressed. A full contract test belongs to a future
+Python-side phase of this revamp, once rocAL is built with Python support and a real interpreter
+is available to supply a real callback — out of this plan's scope entirely.
+
 ### Excluded for other reasons — not "no oracle yet", these need an API or kernel change
 
 - `Nop` (case 61): `rocalNop`'s own doc comment is explicit about its contract — "A tensor
@@ -484,3 +587,38 @@ own failure-triage standard):
   (`ROCAL_CPP_TEST_PIPELINE_FIXTURE_WIDTH/HEIGHT` in `test/cpp/CMakeLists.txt`), confirmed by
   re-running: the test now passes for real on 3 standalone reruns and 2 full-suite runs, with no
   skip triggered.
+
+## `test/cpp/` (Phase 1): test coverage for 3 non-RPP ops
+
+`uniform_distribution_test.cpp`, `normal_distribution_test.cpp`, and
+`python_function_smoke_test.cpp` cover the 3 ops flagged above ("No-RPP-oracle ops") as having no
+`rppt_*` oracle at all. See that section for the full design writeup (independent-replication
+comparison for the two distribution ops, build-config smoke test for `PythonFunction`) and the
+two rocAL-side API quirks (`is_output` dead on both distribution APIs; the one-batch-skip draw
+quirk) this pass confirmed empirically rather than assumed from source alone.
+
+### Validation
+
+New: 7 test cases across 5 new GTest suites (`UniformDistributionTest` and
+`Random_Distribution/UniformDistributionTest/{HOST,HIP}`, same split for `NormalDistributionTest`,
+plus `PythonFunctionSmokeTest`). Run 3x standalone (`--gtest_filter=*UniformDistributionTest*:
+*NormalDistributionTest*:*PythonFunctionSmokeTest*`): all 7 pass on every run, including both
+`MatchesSeededDraw/HOST` and `/HIP` for each distribution op and both `DifferentSeedProducesDifferentDraw`
+sanity checks — confirming the one-batch-skip discard count empirically (verified directly: a
+temporary `skipDraws=0` reproduces a completely different, unrelated-looking value rather than a
+near-miss, ruling out coincidence) rather than trusting it from source-reading alone.
+
+Full suite run twice (104 CTest suites, 518 tests total, up from 99 suites/511 tests before this
+pass — the +5 suites/+7 tests delta is exactly this pass's additions): both runs report identical
+**476 OK, 41 SKIPPED, 1 FAILED** — the same pre-existing `Image_Effects/JitterTest.
+MatchesSeededDraw/HIP_U8toU8_PKD3_FullRoi_2x36x48` flake documented above (reproduces only
+embedded in a full run, passes standalone, unrelated to and unaffected by this pass). All 7 new
+cases pass on both full-suite runs. No regressions in the pre-existing 511 tests.
+
+One test-design finding surfaced only during this validation, not anticipated going in: a strict
+byte-exact comparison initially failed `UniformDistributionTest.MatchesSeededDraw` on 1 of 2
+samples by ~1-2 ULPs (confirmed, via a standalone diagnostic reproducing the node's exact draw
+sequence outside the test binary, to be cross-translation-unit floating-point rounding rather
+than a seeding/logic bug — see the design section above for the full writeup). Fixed by switching
+both distribution tests' primary assertion from `EXPECT_SCALAR_NEAR(..., kExact)` to
+`EXPECT_FLOAT_EQ` per sample, which is what the governing plan specified from the start.
