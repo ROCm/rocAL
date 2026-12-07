@@ -42,7 +42,7 @@ cmake_minimum_required(VERSION 3.14)
 # project(), so setting CMAKE_CXX_COMPILER afterward (as a plain subdirectory add_subdirectory()
 # would normally do, deferring to the already-detected top-level compiler) has no effect on this
 # standalone configure. When this file is instead pulled in via the root CMakeLists.txt's
-# add_subdirectory(test/cpp), CMAKE_CXX_COMPILER is already set to the same value by the time
+# add_subdirectory(test/cpp_api), CMAKE_CXX_COMPILER is already set to the same value by the time
 # project() below runs, so the `if(NOT DEFINED ...)` guard makes this a no-op there, as intended.
 if(DEFINED ENV{ROCM_PATH})
     set(ROCM_PATH $ENV{ROCM_PATH} CACHE PATH "Default ROCm installation path")

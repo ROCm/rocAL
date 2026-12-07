@@ -6,7 +6,7 @@ full license text (identical across this directory's files).
 // Wave 3 (random_ops_option_a plan): Option A for plain (non-Fixed) rocalWater.
 //
 // Unlike every other op in this plan, Water has no pre-existing `*Fixed` sibling anywhere in
-// test/cpp (confirmed: no water_fixed_test.cpp, no "WaterFixed" string anywhere in this
+// test/cpp_api (confirmed: no water_fixed_test.cpp, no "WaterFixed" string anywhere in this
 // directory) -- the port_remaining_op_switch_cases pass that ported every other op's Fixed
 // counterpart first apparently never reached this one, despite TESTING.md's "Random-parameter
 // ops" section listing `Water` as having one. This test is therefore built directly from

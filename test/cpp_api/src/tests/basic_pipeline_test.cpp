@@ -26,7 +26,7 @@ full license text (identical across this directory's files).
 // build/machine, rocalJpegFileSource is expected to report a non-OK status at construction time;
 // that is treated as a runtime skip (this environment doesn't offer rocJPEG), not a failure --
 // mirroring the legacy CMakeLists.txt's own compile-time `if(rocjpeg_FOUND)` gate, just evaluated
-// at runtime since test/cpp/ has no equivalent configure-time rocJPEG detection. A second,
+// at runtime since test/cpp_api/ has no equivalent configure-time rocJPEG detection. A second,
 // distinct runtime-skip condition also exists (see the TEST_P body) for machines whose rocJPEG
 // is wired up but whose pipeline fixture has been reconfigured smaller than 64x64 -- see that
 // condition's own comment for exactly why 64x64 is the relevant threshold.
@@ -176,7 +176,7 @@ TEST_P(BasicPipelineRocJpegTest, FullEpochWithRocJpegDecoder) {
     // ROCJPEG_CSS_444 as a fully supported, first-class subsampling mode, with its own
     // dedicated buffer-layout logic in rocAL's GetChannelPitchAndSizes(). The only subsampling
     // modes rocAL's rocJPEG wrapper actually rejects are CSS_411 and CSS_UNKNOWN.) The pipeline
-    // fixture is sized at exactly 64x64 (see test/cpp/CMakeLists.txt's own comment on
+    // fixture is sized at exactly 64x64 (see test/cpp_api/CMakeLists.txt's own comment on
     // ROCAL_CPP_TEST_PIPELINE_FIXTURE_WIDTH/HEIGHT) specifically to clear this floor, so this
     // try/catch is now a defensive fallback -- e.g. for a future contributor who shrinks the
     // fixture back down without noticing this constraint -- rather than the active code path.

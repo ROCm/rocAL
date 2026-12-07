@@ -249,11 +249,11 @@ include(CTest)
 add_subdirectory(tests/cpp_api)
 
 # Phase 1 (staged) of the test-suite revamp: a new, independent GTest suite living under test/
-# (singular), isolated from the legacy tests/ tree above -- see TESTING.md and
+# (singular), isolated from the legacy tests/ tree above -- see test/TESTING.md and
 # rocal-test-suite-revamp-plan.md Sec 3.2. BUILD_TESTING is the standard CTest option (defined by
 # the include(CTest) above); off it stays entirely out of the configure.
-if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/CMakeLists.txt")
-    add_subdirectory(test/cpp)
+if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp_api/CMakeLists.txt")
+    add_subdirectory(test/cpp_api)
 endif()
 
 # set package information

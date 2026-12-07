@@ -28,8 +28,8 @@ existing `tests/` test binaries and sources unmodified.
 ```bash
 export ROCAL_DATA_PATH=<path containing a rocal_data/ directory, e.g. MIVisionX-data>
 
-test/cpp_api/run_unit_tests.sh <device: 0=host/1=hip/2=both> <color: 0=gray/1=rgb/2=both>
-test/python_api/run_unit_tests.sh <device: 0=host/1=hip/2=both> <color: 0=gray/1=rgb/2=both>
+test/test_scripts/run_cpp_unit_tests.sh <device: 0=host/1=hip/2=both> <color: 0=gray/1=rgb/2=both>
+test/test_scripts/run_python_unit_tests.sh <device: 0=host/1=hip/2=both> <color: 0=gray/1=rgb/2=both>
 ```
 
 Both scripts run `set -e -o pipefail`: a build failure, a crashed test invocation, or any other
@@ -110,9 +110,9 @@ Phase/Bitwise kernels themselves have zero entries in RPP's skip list. The real 
 (RPP's skip list does not flag nearest-neighbour rotation at this angle); that edit is out of
 scope for this non-invasive Phase 0 pass and is left as a recommended follow-up.
 
-## Closing Phase 0: making `test/cpp_api/run_unit_tests.sh` actually completable
+## Closing Phase 0: making `test/test_scripts/run_cpp_unit_tests.sh` actually completable
 
-Running `run_unit_tests.sh` end-to-end for the first time (previously impossible — see next
+Running `run_cpp_unit_tests.sh` end-to-end for the first time (previously impossible — see next
 section) surfaced two more things, both investigated and resolved before Phase 0 closed:
 
 - `set -e` **abort on** `unit_tests.cpp`**'s own deliberate "not applicable" exits.** `unit_tests.cpp`
@@ -129,7 +129,7 @@ range"). Root-caused, not just worked around: these two invocations (and only th
 every case that reads `tf_classification_path`) pass `one_hot_labels=1`, but the real dataset's
 labels go up to at least 9 — empirically confirmed by raising the value until the crash stopped.
 `tests/python_api/tf_classification_reader.py` already uses `num_classes=1000` for this exact
-same data; `run_unit_tests.sh` now passes `1000` for both invocations to match, and both run
+same data; `run_cpp_unit_tests.sh` now passes `1000` for both invocations to match, and both run
 cleanly across host/hip and gray/rgb. This is a test-driver parameter bug (same literal value in
 the legacy `testAllScripts.sh`, never caught because that script never checks exit codes) — not
 a rocAL or RPP defect, and not something that needed a skip-list entry.
@@ -158,12 +158,12 @@ by this work.
 - Reader/loader semantics, the Python iterator paths, and API-contract tests are not covered —
 that is Phases 2-5 of the full revamp plan.
 
-## `test/cpp/` (Phase 1): deferred ops
+## `test/cpp_api/` (Phase 1): deferred ops
 
-`test/cpp/` (singular, GTest-based — strictly separate from the `tests/`/`test/` trees described
+`test/cpp_api/` (singular, GTest-based — strictly separate from the `tests/`/`test/` trees described
 above, which stay plural throughout) ports `unit_tests.cpp`'s switch cases into `TEST_P` suites
 with a live RPP-oracle comparison (`DecodeFixture`/`RunOp`/`CallRpp` — see
-`test/cpp/src/framework/tensor_setup.hpp`) instead of image-diffing against a stored golden. The
+`test/cpp_api/src/framework/tensor_setup.hpp`) instead of image-diffing against a stored golden. The
 "port remaining op switch cases" and "random ops Option A" passes ported everything except the
 items below, each deliberately left out for a reason specific to its group — not silently
 dropped.
@@ -181,7 +181,7 @@ from rocAL.** `rocalSetSeed(0)` is already the default (`master_graph.cpp`), so 
 27 ops' `ParameterVX<T>` members draws from a deterministic `std::mt19937` stream seeded via
 `std::seed_seq{0}` — the exact same construction `ParameterFactory::set_seed()` performs. Rather
 than add a way to read that drawn value back out of rocAL's internals (**Option B**, rejected),
-`test/cpp/src/framework/seeded_random.hpp` independently re-derives it: `SeededDrawSequence`
+`test/cpp_api/src/framework/seeded_random.hpp` independently re-derives it: `SeededDrawSequence`
 replicates `std::seed_seq{seed}` → `ss.generate(...)` to reproduce the same per-`ParameterVX`
 sub-seeds `get_seed_from_seedsequence()` hands out, in construction order, and
 `ReplicateUniformDrawArray<T>` replicates `UniformRand<T>`'s own rescale formula on a fresh
@@ -199,7 +199,7 @@ The 27 ops ported this way: `Rotate`, `ColorTemp`, `Vignette`, `Exposure`, `Hue`
 `NonLinearBlend`, `GaussianFilter`, `Posterize`, `Solarize`, `ColorCast`,
 `JpegCompressionDistortion`, `Blend`, `ShotNoise`, `Rain`, `Jitter`, `Fog`, `Brightness`,
 `GaussianNoise`, `Snow`, `ColorJitter`, `ColorTwist`, `SnPNoise`, `WarpAffine`, `Water`, `Crop`,
-`RandomCrop` — each in its own `test/cpp/src/tests/*_test.cpp` (e.g. `rotate_test.cpp`), named
+`RandomCrop` — each in its own `test/cpp_api/src/tests/*_test.cpp` (e.g. `rotate_test.cpp`), named
 `*Test.MatchesSeededDraw` to distinguish it from its `*Fixed` sibling's `*FixedTest.Correctness`.
 
 `Crop` and `RandomCrop` were ported in a later follow-on pass than the other 25, once it became
@@ -220,7 +220,7 @@ A few things this pass found or confirmed along the way, beyond just porting the
 
 - `Water` **has no pre-existing** `*Fixed` **sibling** — despite this file's older text claiming every
 deferred op "has an explicit-parameter `*Fixed` sibling that *is* ported" (true for the other
-24), no `water_fixed_test.cpp` (or any `WaterFixed` string) exists anywhere in `test/cpp`.
+24), no `water_fixed_test.cpp` (or any `WaterFixed` string) exists anywhere in `test/cpp_api`.
 `water_test.cpp` was built directly from `node_water.h`/`.cpp` and RPP's `rppt_water` header,
 with no existing sibling to port from or cross-check against; this is noted transparently in
 the file's own header comment. It passes cleanly against the oracle on all 4 configs.
@@ -320,7 +320,7 @@ Three ops the revamp plan flags as structurally different from every op above: t
 to a random pick. `UniformDistribution`/`NormalDistribution` *generate* a random scalar as their
 entire output (not a pixel buffer perturbed by one), and `PythonFunction` runs an arbitrary
 user-supplied callback — neither has, or could have, an independent RPP implementation to call
-as an oracle. `test/cpp/src/tests/uniform_distribution_test.cpp`,
+as an oracle. `test/cpp_api/src/tests/uniform_distribution_test.cpp`,
 `normal_distribution_test.cpp`, and `python_function_smoke_test.cpp` cover them with designs
 specific to each, described below.
 
@@ -453,7 +453,7 @@ sides of what this slice's usual comparison would be, including this oracle's ow
 `unit_tests.cpp`'s case 106 (the only call site for `rocalTensorSum` in the whole repo) always
 passes `is_output=false`, so this was never actually exercised before. Not safe to route through
 `skip_list.hpp`'s usual `ROCAL_TEST_NO_SKIP_LIST` escape hatch (that's meant to be safe to
-force-run; this isn't) — see `test/cpp/src/tests/tensor_sum_test.cpp`'s own unconditional
+force-run; this isn't) — see `test/cpp_api/src/tests/tensor_sum_test.cpp`'s own unconditional
 `GTEST_SKIP()` and its header comment for the full writeup. `TensorMin`/`Max`/`Mean`/`StdDev`
 (the other four functions under case 106) *are* ported and compared for real against their own
 `rppt_tensor_*` oracles; `TensorMin`/`Max` additionally have a confirmed, unrelated HIP-only
@@ -466,7 +466,7 @@ scope (`tests/`'s pre-existing golden-image-based coverage of several of these, 
 `Rain`, `SNPNoise`, is unaffected and already described earlier in this file) — this section
 exists so the full list is written down once, in one place, rather than silently dropped.
 
-## `test/cpp/` (Phase 1): ported legacy CTest entries (pipeline-lifecycle tests)
+## `test/cpp_api/` (Phase 1): ported legacy CTest entries (pipeline-lifecycle tests)
 
 `tests/cpp_api/CMakeLists.txt` registers 23 CTest entries, each a `--build-and-test` invocation
 of a small standalone legacy sample program (`basic_test`, `dataloader_multithread`,
@@ -474,12 +474,12 @@ of a small standalone legacy sample program (`basic_test`, `dataloader_multithre
 option combinations) that mostly just prints progress and exits 0 on completion — pipeline
 *lifecycle* smoke coverage (does an epoch run to completion, does a shard split correctly, does
 serialize/deserialize round-trip, does checkpoint/restore resume correctly), as distinct from the
-per-op pixel-correctness coverage `test/cpp/`'s `DecodeFixture`/`RunOp`/`CallRpp` suites already
+per-op pixel-correctness coverage `test/cpp_api/`'s `DecodeFixture`/`RunOp`/`CallRpp` suites already
 provide. Two of the 23 (`unit_tests_cpu/gpu/gray`'s `CropResize` case, `unit_tests_one_hot`)
 already carried real assertions; the rest only verified a zero exit code. This pass ports 17 of
 the 23 into real, assertion-bearing `TEST`/`TEST_P` cases, reusing none of the legacy sample
 programs' source — each is rebuilt against this suite's own `RocalPipeline`/`SkipListTest`/
-`PipelineSequenceRunner` framework (`test/cpp/src/framework/pipeline_sequence.hpp`), against a
+`PipelineSequenceRunner` framework (`test/cpp_api/src/framework/pipeline_sequence.hpp`), against a
 new, dedicated synthetic multi-class fixture (`test/fixtures/generate_jpeg_folder.py --num-classes
 --images-per-class`, deliberately not the existing `AMD-tinyDataSet`/256-real-JPEG fixture, to
 avoid reintroducing real-photo-decode slowness into lifecycle tests that don't need it).
@@ -516,7 +516,7 @@ actually trigger today; neither is a hard failure if it does:
 1. **Construction-time**: if `rocalJpegFileSourceSingleShard`/equivalent reports non-`ROCAL_OK`
    when asked for `ROCAL_DECODER_ROCJPEG`, that means this build/machine doesn't offer rocJPEG at
    all — mirrors the legacy CMakeLists.txt's own compile-time `if(rocjpeg_FOUND)` gate, evaluated
-   at runtime since `test/cpp/` has no equivalent configure-time rocJPEG detection.
+   at runtime since `test/cpp_api/` has no equivalent configure-time rocJPEG detection.
 2. **Run-time**: construction can report `ROCAL_OK` (rocJPEG is present and wired up) while
    `rocalRun` itself throws `"All images in the rocJpeg sub-batch failed decoding"`. This was
    first seen (deterministically, 3/3 runs, both `PKD3`/`PLN1`) when the pipeline fixture was
@@ -535,7 +535,7 @@ actually trigger today; neither is a hard failure if it does:
    (`rocjpeg.h`) and rocAL's `GetChannelPitchAndSizes()`, both of which treat `ROCJPEG_CSS_444`
    as a fully supported, first-class mode with dedicated buffer-layout logic — rocAL's rocJPEG
    wrapper only actually rejects `ROCJPEG_CSS_411`/`ROCJPEG_CSS_UNKNOWN`. The pipeline fixture
-   (`ROCAL_CPP_TEST_PIPELINE_FIXTURE_WIDTH/HEIGHT` in `test/cpp/CMakeLists.txt`) is now sized at
+   (`ROCAL_CPP_TEST_PIPELINE_FIXTURE_WIDTH/HEIGHT` in `test/cpp_api/CMakeLists.txt`) is now sized at
    64x64, exactly clearing this floor, so this skip condition is not expected to trigger in
    practice — it is kept as a defensive fallback (e.g. for a future contributor who shrinks the
    fixture back down without noticing this constraint), still reported as `GTEST_SKIP()` with
@@ -557,7 +557,7 @@ actually trigger today; neither is a hard failure if it does:
 
 ### Validation
 
-Both new fixtures/tests were run against the full `test/cpp/` binary (99 CTest suites: 91
+Both new fixtures/tests were run against the full `test/cpp_api/` binary (99 CTest suites: 91
 pre-existing op-correctness suites + 8 new pipeline-lifecycle suites, 19 test cases) three times
 in full (once at the fixture's original 48x36 size, twice more after the 64x64 fix below) and
 3x filtered-standalone. **All 19 new cases pass outright** on every post-fix run — including
@@ -584,11 +584,11 @@ own failure-triage standard):
   decode (see the rocJPEG runtime-skip rationale above for the exact code and the corrected
   diagnosis — an earlier pass of this investigation incorrectly suspected 4:4:4 chroma
   subsampling instead). Fixed by sizing the pipeline fixture at 64x64
-  (`ROCAL_CPP_TEST_PIPELINE_FIXTURE_WIDTH/HEIGHT` in `test/cpp/CMakeLists.txt`), confirmed by
+  (`ROCAL_CPP_TEST_PIPELINE_FIXTURE_WIDTH/HEIGHT` in `test/cpp_api/CMakeLists.txt`), confirmed by
   re-running: the test now passes for real on 3 standalone reruns and 2 full-suite runs, with no
   skip triggered.
 
-## `test/cpp/` (Phase 1): test coverage for 3 non-RPP ops
+## `test/cpp_api/` (Phase 1): test coverage for 3 non-RPP ops
 
 `uniform_distribution_test.cpp`, `normal_distribution_test.cpp`, and
 `python_function_smoke_test.cpp` cover the 3 ops flagged above ("No-RPP-oracle ops") as having no

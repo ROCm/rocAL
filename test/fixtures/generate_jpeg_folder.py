@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generates a small, deterministic folder of JPEG images for the Phase 1 GTest op suite
-(test/cpp/).
+(test/cpp_api/).
 
 Per the revamp plan (rocal-test-suite-revamp-plan.md, Sec 3.2 "Input data: synthetic from the
 start, in this phase" and Sec 2.5 "Test data: generate, do not host"), op tests should not depend
