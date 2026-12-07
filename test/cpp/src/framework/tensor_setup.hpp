@@ -178,8 +178,8 @@ inline RocalTensor add_reader(const RocalPipeline& p, const TestConfig& cfg) {
 // shape the tensor itself reports (dims()/layout()) rather than assuming it matches the request --
 // a real marshalling bug could legitimately produce a tensor of the wrong shape, and HostTensor
 // should carry that mismatch into the comparison rather than silently reinterpreting it.
-inline HostTensor read_output(const RocalPipeline& p) {
-    RocalTensorList outputs = rocalGetOutputTensors(p.ctx());
+inline HostTensor read_output(RocalContext ctx) {
+    RocalTensorList outputs = rocalGetOutputTensors(ctx);
     if (outputs == nullptr || outputs->size() == 0)
         throw std::runtime_error("rocalGetOutputTensors returned no outputs");
     rocalTensor* tensor = outputs->at(0);
@@ -217,6 +217,13 @@ inline HostTensor read_output(const RocalPipeline& p) {
     tensor->copy_data(out.data.data(), ROCAL_MEMCPY_HOST);
     return out;
 }
+
+// RocalPipeline-handle convenience overload of the above (every op test in this slice only ever
+// reads output off its own RocalPipeline, never a bare RocalContext -- the raw-context overload
+// above exists for port_21_legacy_ctest_entries's serialization_test/checkpoint ports, which read
+// back off a second, deserialized/restored context that was never itself wrapped in a
+// RocalPipeline -- see framework/pipeline_sequence.hpp's OwnedContext).
+inline HostTensor read_output(const RocalPipeline& p) { return read_output(p.ctx()); }
 
 // Pipeline #1 (plan Sec 3.2 step 1): reader -> decode -> rocalCopy(is_output=true). The common
 // input every op test's RunOp pass and CallRpp oracle both start from.

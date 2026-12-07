@@ -148,6 +148,47 @@ if(NOT _rocal_fixture_rgb_result EQUAL 0 OR NOT _rocal_fixture_gray_result EQUAL
     return()
 endif()
 
+# ---- pipeline-lifecycle fixture (port_21_legacy_ctest_entries plan) ---------------------------
+# A second, separate synthetic fixture for the basic_test/dataloader_multithread/
+# serialization_test/checkpoint ports: these exercise multi-iteration pipeline lifecycle
+# behavior (epoch counts, sharding completeness, serialize/restore identity), which needs a
+# multi-class, exactly-known-count dataset -- unlike the single-class/5-image fixture above,
+# which is sized for one-shot op-vs-RPP-oracle pixel comparisons. Deliberately still synthetic
+# (not data/images/AMD-tinyDataSet's 256 real JPEGs): reusing real photos here would reintroduce
+# the real-photo-decode slowness already on file in TESTING.md, and a small deterministic set
+# makes "assert exactly N images processed" precise instead of tied to an external dataset's
+# current size. 3 classes x 8 images = 24 total, chosen to divide evenly by every group's batch
+# size (basic_test's 4, dataloader_multithread's 2 shards x 4, checkpoint's 15-iteration
+# checkpoint point at batch 1 still leaves 9 more to run afterward) without tripping the ~1s
+# loader-thread sleep behavior noted (and deliberately deferred) elsewhere in TESTING.md.
+set(ROCAL_CPP_TEST_PIPELINE_FIXTURE_DIR "${ROCAL_CPP_TEST_FIXTURE_ROOT}/pipeline")
+# 64x64, not the op-suite fixture's 48x36: HWRocJpegDecoder::decode_info() (rocjpeg_decoder.cpp)
+# unconditionally rejects any image under 64x64 in either dimension before attempting hardware
+# decode (`if (widths[0] < 64 || heights[0] < 64) return Status::CONTENT_DECODE_FAILED;`) --
+# confirmed to be the actual, sole reason BasicPipelineRocJpegTest failed at 48x36, see TESTING.md
+# and this test's own file comment. 64x64 is the smallest square size that clears that floor.
+set(ROCAL_CPP_TEST_PIPELINE_FIXTURE_WIDTH 64)
+set(ROCAL_CPP_TEST_PIPELINE_FIXTURE_HEIGHT 64)
+set(ROCAL_CPP_TEST_PIPELINE_FIXTURE_NUM_CLASSES 3)
+set(ROCAL_CPP_TEST_PIPELINE_FIXTURE_IMAGES_PER_CLASS 8)
+math(EXPR ROCAL_CPP_TEST_PIPELINE_FIXTURE_TOTAL_IMAGES
+    "${ROCAL_CPP_TEST_PIPELINE_FIXTURE_NUM_CLASSES} * ${ROCAL_CPP_TEST_PIPELINE_FIXTURE_IMAGES_PER_CLASS}")
+
+execute_process(
+    COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/../fixtures/generate_jpeg_folder.py"
+            "${ROCAL_CPP_TEST_PIPELINE_FIXTURE_DIR}"
+            --width ${ROCAL_CPP_TEST_PIPELINE_FIXTURE_WIDTH}
+            --height ${ROCAL_CPP_TEST_PIPELINE_FIXTURE_HEIGHT}
+            --num-classes ${ROCAL_CPP_TEST_PIPELINE_FIXTURE_NUM_CLASSES}
+            --images-per-class ${ROCAL_CPP_TEST_PIPELINE_FIXTURE_IMAGES_PER_CLASS}
+    RESULT_VARIABLE _rocal_pipeline_fixture_result)
+if(NOT _rocal_pipeline_fixture_result EQUAL 0)
+    message(WARNING "rocal-cpp-test: generate_jpeg_folder.py (pipeline fixture) failed "
+                    "(${_rocal_pipeline_fixture_result}); likely missing Pillow "
+                    "(pip install Pillow). This test tree will not be configured.")
+    return()
+endif()
+
 # ---- the test binary --------------------------------------------------------------------------
 file(GLOB_RECURSE ROCAL_CPP_TEST_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tests/*.cpp)
@@ -163,7 +204,13 @@ target_include_directories(rocal_cpp_tests PRIVATE
     ${RPP_INCLUDE_DIR})
 target_compile_definitions(rocal_cpp_tests PRIVATE
     ROCAL_CPP_TEST_FIXTURE_RGB_DIR="${ROCAL_CPP_TEST_FIXTURE_RGB_DIR}/"
-    ROCAL_CPP_TEST_FIXTURE_GRAY_DIR="${ROCAL_CPP_TEST_FIXTURE_GRAY_DIR}/")
+    ROCAL_CPP_TEST_FIXTURE_GRAY_DIR="${ROCAL_CPP_TEST_FIXTURE_GRAY_DIR}/"
+    ROCAL_CPP_TEST_PIPELINE_FIXTURE_DIR="${ROCAL_CPP_TEST_PIPELINE_FIXTURE_DIR}/"
+    ROCAL_CPP_TEST_PIPELINE_FIXTURE_WIDTH=${ROCAL_CPP_TEST_PIPELINE_FIXTURE_WIDTH}
+    ROCAL_CPP_TEST_PIPELINE_FIXTURE_HEIGHT=${ROCAL_CPP_TEST_PIPELINE_FIXTURE_HEIGHT}
+    ROCAL_CPP_TEST_PIPELINE_FIXTURE_NUM_CLASSES=${ROCAL_CPP_TEST_PIPELINE_FIXTURE_NUM_CLASSES}
+    ROCAL_CPP_TEST_PIPELINE_FIXTURE_IMAGES_PER_CLASS=${ROCAL_CPP_TEST_PIPELINE_FIXTURE_IMAGES_PER_CLASS}
+    ROCAL_CPP_TEST_PIPELINE_FIXTURE_TOTAL_IMAGES=${ROCAL_CPP_TEST_PIPELINE_FIXTURE_TOTAL_IMAGES})
 target_link_libraries(rocal_cpp_tests PRIVATE ${ROCAL_LIBRARY} ${RPP_LIBRARY} GTest::gtest)
 
 if(ROCAL_CPP_TEST_HIP_AVAILABLE)
