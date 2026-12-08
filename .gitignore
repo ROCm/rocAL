@@ -21,5 +21,3 @@ __pycache__/
 tests/python_api/output_folder/
 tests/python_api/rocal_python_unittest_output_folder_*/
 rocal_unittest_log_file_*.log
-test/cpp_api/rocal_unittest_output_folder_*/
-test/python_api/rocal_python_unittest_output_folder_*/
