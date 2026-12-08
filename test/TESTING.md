@@ -314,6 +314,78 @@ ported instead:
 - `ResizeCropMirror` (case 27, `rocalResizeCropMirror`) — `ResizeCropMirrorFixed` (case 53) is
 ported instead.
 
+### Fused-path ops: no `rppt_*`-equivalent gap found
+
+The revamp plan (§3.2, §2.4) calls out a specific risk for this phase: *"A few ops may take a
+fused path in rocAL with no single `rppt_*` equivalent (for example fused crop-decode followed by
+an op). Those fall back to property assertions or to a composed sequence of `rppt_*` calls —
+identify them during Phase 1 and list them in `TESTING.md`."* Every op across all 78
+augmentation nodes and all 146 legacy switch cases was checked against this risk, by reading each
+op's own node source and (where ported) its test file's actual oracle call. The result: no op
+currently needs a property-assertion or composed-`rppt_*`-sequence fallback. The investigation
+splits into three groups.
+
+**Group A — genuinely fused in rocAL, but RPP exposes a matching single fused kernel (no gap;
+already ported with a plain, single-call oracle, same as every non-fused op):**
+
+- `CropResizeFixed` (case 30) — crop then resize in one rocAL node; oracle is the single call
+`rppt_resize_crop_mirror` (see `crop_resize_fixed_test.cpp`'s own header comment, which traces
+this through `node_crop_resize.cpp`).
+- `ResizeCropMirrorFixed` (case 53) — crop, resize, then optional mirror; oracle is the same
+single `rppt_resize_crop_mirror` call (`resize_crop_mirror_fixed_test.cpp`).
+- `CropMirrorNormalize`/`CropMirrorNormalizeFixed` (cases 25, 55) — crop then normalize; oracle is
+the single call `rppt_crop_mirror_normalize` (`crop_mirror_normalize_test.cpp`).
+- `Ricap` — a 4-image composite in one node; oracle is the single call `rppt_ricap`
+(`ricap_test.cpp`).
+- `CropAndPatch` — reads two source tensors and composites them; oracle is the single call
+`rppt_crop_and_patch` (`crop_and_patch_test.cpp`).
+- `ROIResize` (case 60) — included for completeness, though it turns out not to be fused at all:
+confirmed from `rocal_api_augmentation.cpp`/`node_crop_resize.cpp` that its `roi_pos_x/y` are a
+plain pixel offset describing the *source* window, i.e. one call to plain `rppt_resize` with that
+window as its ROI (`roi_resize_test.cpp`).
+
+**Group B — the crop-box *selection* step genuinely has no RPP equivalent at all (it is pure
+rocAL CPU/metadata logic — RPP only ever receives the already-chosen box), but each op is already
+excluded from this slice for a stronger, independent, already-documented reason, so no new
+fallback was built for the fusion gap itself:**
+
+- `SSDRandomCrop` (case 54, `rocalSSDRandomCrop`) — `SSDRandomCropNode::update_node()`
+(`node_ssd_random_crop.cpp`) selects its crop box via an unbounded retry loop checking IoU against
+ground-truth bounding boxes, seeded from a fresh `std::mt19937 gen(rd())` on every call — nothing
+to resynchronize against, and bypasses `rocalSetSeed`/`ParameterFactory` entirely. The chosen box
+is then handed to a single `vxExtRppCrop` node (one plain RPP crop), so the *pixel* step alone
+would be trivially testable — it is the unseeded box-selection step that blocks it.
+- `RandomResizedCrop` (case 63, `rocalRandomResizedCrop`) — builds a `RocalRandomCropDecParam`
+whose `generate_random_seeds()` calls `ParameterFactory::instance()->generate_seed()`, a separate
+`std::random_device`-backed path `rocalSetSeed` never touches.
+- Both are already written up in full under "Random-parameter ops" above (see "2 ops remain
+deferred" and the paragraphs immediately following it) as structurally non-deterministic — this
+note exists only to cross-reference that existing writeup against this plan item, not to repeat
+it.
+
+**Group C — the plan's own literal example ("fused crop-decode followed by an op"), confirmed to
+be reader/decoder-layer, not an augmentation op, and therefore out of this phase's scope by the
+same logic as decode itself:**
+
+- `rocalFusedJpegCrop`/`rocalFusedJpegCropSingleShard` — the crop happens *inside* JPEG decoding
+(libjpeg-turbo partial decode, or rocJPEG hardware crop-decode), with no RPP kernel call involved
+at any point. Confirmed directly against the legacy driver: both calls appear only in
+`tests/cpp_api/unit_tests/unit_tests.cpp`'s `switch(reader_type)` block (lines 263 and 400), never
+in the `switch(test_case)` op block — these were never one of the 146 op cases this phase ports,
+only a reader-selection option. This is the same "reader semantics move out entirely ... covered
+by the conformance matrix in Phase 5" decision `rocal-test-suite-revamp-plan.md` §3.2 already makes
+under its own "Readers come out of the op tests here" heading, and the same "decode is only
+exercised as plumbing" framing already in `test/cpp_api/src/tests/decoders/README.md` — restated
+here because it is, word for word, the plan's own illustrative example for this exact risk.
+
+**Conclusion.** Group A's fused ops already have a correct, single-call RPP oracle and needed no
+special treatment beyond what every other op got. Group B's and Group C's gaps are real, but each
+is subsumed by an independent, stronger, already-documented exclusion reason (unseeded
+non-determinism; out-of-scope reader layer) — so there is nothing left in either bucket that a new
+property-assertion or composed-`rppt_*`-sequence oracle would actually unblock today. This closes
+the fused-path identification exit criterion for Phase 1 with an explicit negative result, rather
+than leaving it as an implicit gap.
+
 ### No-RPP-oracle ops: `UniformDistribution`, `NormalDistribution`, `PythonFunction`
 
 Three ops the revamp plan flags as structurally different from every op above: there is no
