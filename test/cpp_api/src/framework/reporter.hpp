@@ -24,6 +24,16 @@ THE SOFTWARE.
 // rpptest -> rocaltest. Replaces GTest's console output: one line per test suite, the detail of
 // every failure as it happens, and a failure summary at the end. Skipped cases are only counted.
 // A run of a single case prints one verdict line instead.
+//
+// OnTestStart additionally prints one dim marker line per case, unconditionally (not gated by
+// singleTest_), right before that case's own pipeline construction runs. This does not silence
+// or affect rocAL/OpenVX's own stdout logging (e.g. "OK: loaded N kernels from libvx_rpp.so",
+// "OK: OpenVX using GPU device ...") -- those are printf'd directly from outside this test binary
+// (confirmed via `strings` on the installed vx_rpp/OpenVX core .so, not present anywhere in this
+// repo) and run once per pipeline build regardless of what this reporter does. The marker line's
+// only job is to say which parameterized combination is about to produce whatever noise follows
+// it, so a repeated, otherwise-unattributable "OK: loaded 79 kernels..." can be matched back to
+// the specific combination that triggered it.
 
 #ifndef ROCAL_TEST_REPORTER_H
 #define ROCAL_TEST_REPORTER_H
@@ -114,6 +124,14 @@ class ConciseReporter : public ::testing::EmptyTestEventListener {
 
     void OnTestSuiteStart(const ::testing::TestSuite&) override {
         suitePassed_ = suiteFailed_ = suiteSkipped_ = 0;
+    }
+
+    // Printed unconditionally (unlike the PASSED/SKIPPED lines in OnTestEnd below, which only
+    // fire for singleTest_) so the combination currently under test is always identifiable in a
+    // live terminal, even mid-suite -- see the file comment above.
+    void OnTestStart(const ::testing::TestInfo& info) override {
+        std::printf("%s %s.%s\n", dim("->").c_str(), info.test_suite_name(), info.name());
+        std::fflush(stdout);
     }
 
     void OnTestEnd(const ::testing::TestInfo& info) override {
