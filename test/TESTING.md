@@ -199,7 +199,8 @@ The 27 ops ported this way: `Rotate`, `ColorTemp`, `Vignette`, `Exposure`, `Hue`
 `NonLinearBlend`, `GaussianFilter`, `Posterize`, `Solarize`, `ColorCast`,
 `JpegCompressionDistortion`, `Blend`, `ShotNoise`, `Rain`, `Jitter`, `Fog`, `Brightness`,
 `GaussianNoise`, `Snow`, `ColorJitter`, `ColorTwist`, `SnPNoise`, `WarpAffine`, `Water`, `Crop`,
-`RandomCrop` — each in its own `test/cpp_api/src/tests/*_test.cpp` (e.g. `rotate_test.cpp`), named
+`RandomCrop` — each in its own `test/cpp_api/src/tests/augmentations/*/*_test.cpp` (e.g.
+`augmentations/geometric/rotate_test.cpp`), named
 `*Test.MatchesSeededDraw` to distinguish it from its `*Fixed` sibling's `*FixedTest.Correctness`.
 
 `Crop` and `RandomCrop` were ported in a later follow-on pass than the other 25, once it became
@@ -320,9 +321,9 @@ Three ops the revamp plan flags as structurally different from every op above: t
 to a random pick. `UniformDistribution`/`NormalDistribution` *generate* a random scalar as their
 entire output (not a pixel buffer perturbed by one), and `PythonFunction` runs an arbitrary
 user-supplied callback — neither has, or could have, an independent RPP implementation to call
-as an oracle. `test/cpp_api/src/tests/uniform_distribution_test.cpp`,
-`normal_distribution_test.cpp`, and `python_function_smoke_test.cpp` cover them with designs
-specific to each, described below.
+as an oracle. `test/cpp_api/src/tests/anchors/uniform_distribution_test.cpp`,
+`normal_distribution_test.cpp`, and `python_function_smoke_test.cpp` (all three in `anchors/`)
+cover them with designs specific to each, described below.
 
 **`UniformDistribution`/`NormalDistribution`: independently replicate the draw, directly compare
 against it (not against a downstream effect).** Unlike the 27 Option A ops above,
@@ -453,8 +454,8 @@ sides of what this slice's usual comparison would be, including this oracle's ow
 `unit_tests.cpp`'s case 106 (the only call site for `rocalTensorSum` in the whole repo) always
 passes `is_output=false`, so this was never actually exercised before. Not safe to route through
 `skip_list.hpp`'s usual `ROCAL_TEST_NO_SKIP_LIST` escape hatch (that's meant to be safe to
-force-run; this isn't) — see `test/cpp_api/src/tests/tensor_sum_test.cpp`'s own unconditional
-`GTEST_SKIP()` and its header comment for the full writeup. `TensorMin`/`Max`/`Mean`/`StdDev`
+force-run; this isn't) — see `test/cpp_api/src/tests/augmentations/statistical/tensor_sum_test.cpp`'s
+own unconditional `GTEST_SKIP()` and its header comment for the full writeup. `TensorMin`/`Max`/`Mean`/`StdDev`
 (the other four functions under case 106) *are* ported and compared for real against their own
 `rppt_tensor_*` oracles; `TensorMin`/`Max` additionally have a confirmed, unrelated HIP-only
 kernel/graph crash tracked as a normal `skip_list.hpp` entry (`TensorMinTest`/`TensorMaxTest`,
