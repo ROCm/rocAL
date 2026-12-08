@@ -73,8 +73,8 @@ TEST_P(NormalizeTest, Correctness) {
                        ROCAL_UINT8);
     });
 
-    PinnedArray meanStorage(decoded.n * channels * sizeof(float));
-    PinnedArray stdDevStorage(decoded.n * channels * sizeof(float));
+    PinnedArray meanStorage(static_cast<std::size_t>(decoded.n) * channels * sizeof(float));
+    PinnedArray stdDevStorage(static_cast<std::size_t>(decoded.n) * channels * sizeof(float));
     auto* meanArr = reinterpret_cast<float*>(meanStorage.data());
     auto* stdDevArr = reinterpret_cast<float*>(stdDevStorage.data());
     for (unsigned i = 0; i < decoded.n; ++i) {

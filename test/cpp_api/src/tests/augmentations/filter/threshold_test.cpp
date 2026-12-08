@@ -51,8 +51,8 @@ TEST_P(ThresholdTest, Correctness) {
         rocalThreshold(ctx, input, minVal, maxVal, /*is_output=*/true, ROCAL_NONE, ROCAL_UINT8);
     });
 
-    PinnedArray minStorage(decoded.n * channels * sizeof(float));
-    PinnedArray maxStorage(decoded.n * channels * sizeof(float));
+    PinnedArray minStorage(static_cast<std::size_t>(decoded.n) * channels * sizeof(float));
+    PinnedArray maxStorage(static_cast<std::size_t>(decoded.n) * channels * sizeof(float));
     auto* minArr = reinterpret_cast<float*>(minStorage.data());
     auto* maxArr = reinterpret_cast<float*>(maxStorage.data());
     for (unsigned i = 0; i < decoded.n; ++i) {

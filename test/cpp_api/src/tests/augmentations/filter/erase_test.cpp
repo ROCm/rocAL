@@ -89,7 +89,7 @@ TEST_P(EraseTest, Correctness) {
     const unsigned totalBoxes = decoded.n * kBoxesPerImage;
     PinnedArray boxStorage(totalBoxes * sizeof(RpptRoiLtrb));
     auto* boxes = reinterpret_cast<RpptRoiLtrb*>(boxStorage.data());
-    PinnedArray colorStorage(totalBoxes * channels);
+    PinnedArray colorStorage(static_cast<std::size_t>(totalBoxes) * channels);
     auto* colors = colorStorage.data();
     PinnedArray numBoxesStorage(decoded.n * sizeof(Rpp32u));
     auto* numBoxes = reinterpret_cast<Rpp32u*>(numBoxesStorage.data());
