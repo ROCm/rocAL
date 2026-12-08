@@ -243,10 +243,18 @@ install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/cmake/
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/cmake DESTINATION ${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}/test COMPONENT test)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/data DESTINATION ${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}/test COMPONENT test)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp_api/ DESTINATION ${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}/test COMPONENT test)
+# samples package -- example/demo apps also present in tests/cpp_api/ above (independent copy,
+# not a move -- see samples/README.md)
+install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/samples/ DESTINATION ${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}/samples COMPONENT samples)
 # CTest - Needs rocAL Installed
 enable_testing()
 include(CTest)
 add_subdirectory(tests/cpp_api)
+
+# Example/demo applications, duplicated from tests/cpp_api/ (left untouched there) per
+# rocal-test-suite-revamp-plan.md Sec 3.2 -- see samples/README.md for what each app's smoke
+# test actually verifies.
+add_subdirectory(samples)
 
 # Phase 1 (staged) of the test-suite revamp: a new, independent GTest suite living under test/
 # (singular), isolated from the legacy tests/ tree above -- see test/TESTING.md and
