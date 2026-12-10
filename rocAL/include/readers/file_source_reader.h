@@ -87,7 +87,7 @@ class FileSourceReader : public Reader {
     std::string _last_id;
     std::string _last_file_name, _last_file_path, _absolute_file_path;
     //!< _file_count_all_shards total_number of files in to figure out the max_batch_size (usually needed for distributed training).
-    void incremenet_read_ptr();
+    void incremenet_read_ptr() override;
     int release();
     std::shared_ptr<MetaDataReader> _meta_data_reader = nullptr;
     //! Pair containing the last batch policy and pad_last_batch_repeated values for deciding what to do with last batch

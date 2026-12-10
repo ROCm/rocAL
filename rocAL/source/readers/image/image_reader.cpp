@@ -45,6 +45,16 @@ unsigned Reader::count_items() {
     return ((ret < 0) ? 0 : ret);
 }
 
+void Reader::skip_unread_batches() {
+    if (_loop || _batch_size == 0)
+        return;
+    // A loader hands out a batch only while count_items() is at least a batch, so an epoch ends once
+    // fewer than a batch is left, and any smaller remainder is never read in this epoch.
+    const size_t unread_items = (count_items() / _batch_size) * _batch_size;
+    for (size_t i = 0; i < unread_items; i++)
+        incremenet_read_ptr();
+}
+
 void Reader::compute_start_and_end_idx_of_all_shards() {
     for (uint32_t shard_id = 0; shard_id < _shard_count; shard_id++) {
         auto start_idx_of_shard = (_file_count_all_shards * shard_id) / _shard_count;

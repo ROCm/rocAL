@@ -84,6 +84,6 @@ class CIFAR10DataReader : public Reader {
     //!< _raw_file_size of each file to read
     const size_t _raw_file_size = (32 * 32 * 3 + 1);  // todo:: need to add an option in reader config to take this.
     size_t _total_file_size;
-    void incremenet_read_ptr();
+    void incremenet_read_ptr() override;
     int release();
 };

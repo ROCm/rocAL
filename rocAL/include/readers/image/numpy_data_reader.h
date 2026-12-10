@@ -142,7 +142,7 @@ class NumpyDataReader : public Reader {
     bool get_header_from_cache(const std::string& file_name, NumpyHeaderData& target);
     //! Stores parsed header data for a specific npy file
     void update_header_cache(const std::string& file_name, const NumpyHeaderData& value);
-    void incremenet_read_ptr();
+    void incremenet_read_ptr() override;
     int release();
     Reader::Status generate_file_names();            // Function that would generate _file_names containing all the samples in the dataset
 
