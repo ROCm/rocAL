@@ -166,6 +166,9 @@ void ImageReadAndDecode::feed_external_input(const std::vector<std::string>& inp
 
 void ImageReadAndDecode::reset() {
     // TODO: Reload images from the folder if needed
+    // An epoch that was not read to its end leaves prefetched batches that were never handed out and
+    // are dropped by the reset. Move past them so the next epoch starts where a finished one would.
+    _reader->skip_unread_batches();
     _reader->reset();
     _set_device_id = false;
 }

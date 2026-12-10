@@ -82,7 +82,7 @@ class COCOFileSourceReader : public Reader {
     std::string _last_id;
     std::string _last_file_name;
     //!< _file_count_all_shards total_number of files in to figure out the max_batch_size (usually needed for distributed training).
-    void incremenet_read_ptr();
+    void incremenet_read_ptr() override;
     int release();
     void shuffle_with_aspect_ratios();
 };
