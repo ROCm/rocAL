@@ -29,7 +29,7 @@ Some notebooks stop with an error if the variable isn't set.
 
 Other notebooks set the path to the data in a variable in the notebook, such as ``data_path`` or ``image_dir``. 
 Update the variable if your data is in a different location. 
-The image notebooks ``augmentation_examples``, ``decoder_examples``, ``python_function_example``, and ``resize_implementation`` default to the sample images in the ``share/rocal/test/data/images/AMD-tinyDataSet/`` folder of the ROCm installation, which is ``/opt/rocm/share/rocal/test/data/images/AMD-tinyDataSet/`` in a default installation.
+The image notebooks ``augmentation_examples``, ``python_function_example``, and ``resize_implementation`` hardcode the sample images at ``/opt/rocm/share/rocal/test/data/images/AMD-tinyDataSet/``. ``decoder_examples`` reads the same folder through ``$ROCM_PATH``, and falls back to ``/opt/rocm`` when that variable is unset.
 
 .. list-table:: Table 1. rocAL Jupyter notebooks
   :header-rows: 1

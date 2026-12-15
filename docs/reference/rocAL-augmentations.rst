@@ -21,11 +21,15 @@ Augmentations are called through ``amd.rocal.fn``:
   import amd.rocal.fn as fn
 
 Unless noted otherwise, the augmentations take the output of a decoder or of another augmentation as their first argument and return the augmented data. 
-Most image augmentations also accept ``output_layout`` and ``output_dtype`` arguments that set the layout and data type of the output tensor.
+Most image augmentations also accept ``output_layout`` and ``output_dtype`` arguments that set the layout and data type of the output tensor. 
+The tensor, audio, and math operators use ``output_datatype`` instead. Passing the wrong name fails with an unexpected keyword error.
+
+Some augmentations take more than one input. Unless the description says otherwise, pass a single input.
 
 .. note::
 
-  The ``device`` argument that most image augmentations accept is unused. The augmentation runs on the backend that was selected when the pipeline was created.
+  The ``device`` argument that most image augmentations accept is unused. The augmentation runs on the backend that was selected when the pipeline was created. 
+  On a decoder, ``device`` does have an effect. ``device="gpu"`` selects rocJPEG instead of TurboJPEG.
 
 Color augmentations
 ===================
@@ -41,7 +45,7 @@ Color augmentations change the color, brightness, contrast, or tone of an image 
   * - ``fn.blend``
     - Blends two images using a ratio: ``output = input1 * ratio + input2 * (1 - ratio)``.
   * - ``fn.brightness``
-    - Adjusts the brightness of an image using a brightness multiplier and a brightness shift. A multiplier of 0 gives a black image, 1 leaves the image unchanged, and 2 doubles the brightness. The ``conditional_execution`` argument controls whether the augmentation runs.
+    - Adjusts the brightness of an image using a brightness multiplier and a brightness shift. A multiplier of 0 gives a black image, 1 leaves the image unchanged, and 2 doubles the brightness. If you don't set the multiplier, rocAL uses a random value for each image. The ``conditional_execution`` argument controls whether the augmentation runs.
   * - ``fn.brightness_fixed``
     - Adjusts the brightness of an image using fixed values for the multiplier and the shift. The ``conditional_execution`` argument controls whether the augmentation runs.
   * - ``fn.color_cast``
@@ -66,20 +70,8 @@ Color augmentations change the color, brightness, contrast, or tone of an image 
     - Adjusts the hue of an image.
   * - ``fn.saturation``
     - Adjusts the saturation of an image.
-  * - ``fn.vignette``
-    - Applies a vignette effect to an image.
   * - ``fn.lut``
     - Applies a look-up table (LUT) transformation to an image. The LUT is created internally and inverts the image: ``output[i] = 255 - input[i]`` for 8-bit data.
-  * - ``fn.posterize``
-    - Reduces the color channels of an image to ``num_bits`` bits.
-  * - ``fn.solarize``
-    - Applies a solarize effect to an image. The ``threshold`` value is in the range 0.0 to 1.0.
-  * - ``fn.threshold``
-    - Applies thresholding to an image, using ``min`` and ``max`` threshold values for each channel or for each sample.
-  * - ``fn.bitwise_ops``
-    - Applies a bitwise operation to images. The ``op`` argument selects the operation: ``BITWISE_AND``, ``BITWISE_OR``, ``BITWISE_XOR``, or ``BITWISE_NOT``. ``BITWISE_NOT`` uses only the first input.
-  * - ``fn.non_linear_blend``
-    - Blends two images non-linearly, using a standard deviation value for each sample.
 
 Effects augmentations
 =====================
@@ -92,8 +84,6 @@ Effects augmentations add visual effects, noise, or degradation to an image. Use
 
   * - Augmentation
     - Description
-  * - ``fn.blur``
-    - Applies a blur effect to an image. Use ``window_size`` and ``sigma`` to control the blur.
   * - ``fn.fog``
     - Applies a fog effect to an image.
   * - ``fn.jitter``
@@ -108,12 +98,40 @@ Effects augmentations add visual effects, noise, or degradation to an image. Use
     - Applies a spatter effect with a specified color to an image.
   * - ``fn.water``
     - Applies a water effect to an image.
+  * - ``fn.vignette``
+    - Applies a vignette effect, which darkens the edges of an image.
+  * - ``fn.posterize``
+    - Reduces the color channels of an image to ``num_bits`` bits.
+  * - ``fn.solarize``
+    - Applies a solarize effect to an image. The ``threshold`` value is in the range 0.0 to 1.0.
   * - ``fn.gaussian_noise``
     - Adds Gaussian noise to an image. The ``conditional_execution`` argument controls whether the augmentation runs.
   * - ``fn.shot_noise``
     - Adds shot (Poisson) noise to an image.
   * - ``fn.snp_noise``
     - Adds salt-and-pepper noise to an image.
+  * - ``fn.jpeg_compression_distortion``
+    - Applies JPEG compression distortion to an image. The ``quality`` argument sets the compression quality.
+  * - ``fn.grid_mask``
+    - Applies a GridMask effect by overlaying a grid of tiles with a masked ratio.
+  * - ``fn.erase``
+    - Erases regions of an image. Specify the boxes as vectors: ``anchor`` is the top-left corner (x1, y1) of each box, and ``shape`` is the bottom-right corner (x2, y2) of each box, inclusive. Despite its name, ``shape`` isn't a width and height. Getting the boxes from tensors using the ``anchor_box_info`` and ``colors`` arguments isn't implemented.
+  * - ``fn.ricap``
+    - Applies RICAP (Random Image Cropping And Patching). RICAP creates a new training image by combining four cropped regions from the input batch.
+
+Filter augmentations
+====================
+
+Filter augmentations apply a spatial filter to each pixel, using the pixels around it.
+
+.. list-table:: 
+  :header-rows: 1
+  :widths: 28 72
+
+  * - Augmentation
+    - Description
+  * - ``fn.blur``
+    - Applies a box blur to an image. The ``window_size`` and ``sigma`` arguments are accepted but are currently ignored.
   * - ``fn.gaussian_filter``
     - Applies a Gaussian filter to an image, using a standard deviation value for each sample.
   * - ``fn.median_filter``
@@ -122,16 +140,6 @@ Effects augmentations add visual effects, noise, or degradation to an image. Use
     - Applies morphological dilation to an image.
   * - ``fn.erode``
     - Applies morphological erosion to an image.
-  * - ``fn.jpeg_compression_distortion``
-    - Applies JPEG compression distortion to an image. The ``quality`` argument sets the compression quality.
-  * - ``fn.grid_mask``
-    - Applies a GridMask effect by overlaying a grid of tiles with a masked ratio.
-  * - ``fn.erase``
-    - Erases regions of an image. Specify the boxes as vectors: ``anchor`` is the top-left corner (x1, y1) of each box, and ``shape`` is the bottom-right corner (x2, y2) of each box, inclusive. Despite its name, ``shape`` isn't a width and height. Getting the boxes from tensors using the ``anchor_box_info`` and ``colors`` arguments isn't implemented.
-  * - ``fn.crop_and_patch``
-    - Crops a region from the second input and patches it into a region of the first input. The regions are specified in XYWH format: ``[x, y, w, h]``.
-  * - ``fn.ricap``
-    - Applies RICAP (Random Image Cropping And Patching). RICAP creates a new training image by combining four cropped regions from the input batch.
 
 Geometry augmentations
 ======================
@@ -156,6 +164,8 @@ Geometry augmentations change the size, position, orientation, or shape of an im
     - Crops an image randomly, based on the bounding boxes of the objects in the image. Use the ``aspect_ratio``, ``scaling``, and ``crop_shape`` arguments to control the crop windows, and ``all_boxes_above_threshold`` to require that all bounding boxes in a sample overlap with the crop window.
   * - ``fn.crop_mirror_normalize``
     - Crops, normalizes, and flips an image in one operation.
+  * - ``fn.crop_and_patch``
+    - Crops a region from the second input and patches it into a region of the first input. The regions are specified in XYWH format: ``[x, y, w, h]``.
   * - ``fn.resize``
     - Resizes an image. Specify the output size using ``resize_width`` and ``resize_height``, or use ``resize_shorter`` or ``resize_longer`` to set the length of one dimension and keep the aspect ratio. Use ``interpolation_type`` to select the interpolation method.
   * - ``fn.resize_crop``
@@ -195,11 +205,11 @@ These augmentations operate on multidimensional tensors, such as 3D volumes.
   * - Augmentation
     - Description
   * - ``fn.slice``
-    - Extracts a slice of the input tensor. Specify the slice using its starting coordinates (``anchor``) and its ``shape``. The ``out_of_bounds_policy`` argument determines what happens when the slice extends outside the input: ``"error"``, ``"pad"``, or ``"trim_to_shape"``. The ``fill_values`` argument sets the padding values when the policy is ``"pad"``.
+    - Extracts a slice of the input tensor. Specify the slice using its starting coordinates (``anchor``) and its ``shape``. The ``out_of_bounds_policy`` argument determines what happens when the slice extends outside the input: ``types.ERROR`` (the default), ``types.PAD``, or ``types.TRIMTOSHAPE``. The ``fill_values`` argument sets the padding values when the policy is ``types.PAD``.
   * - ``fn.roi_random_crop``
     - Generates a random crop anchor within a region of interest (ROI). The ROI is defined by ``roi_start`` and ``roi_end``. The anchor is chosen so that a crop of the given ``crop_shape`` fits within the ROI and within the bounds of the input tensor. Returns a tensor that contains the anchor coordinates for each sample in the batch.
   * - ``fn.random_object_bbox``
-    - Finds the bounding boxes of the connected components (objects) in a segmentation mask and returns the bounding box of one randomly selected object. The ``format`` argument sets how the box is returned: ``"anchor_shape"`` (default) returns anchor and shape tensors, ``"start_end"`` returns start and end tensors, and ``"box"`` returns a single tensor with the concatenated start and end coordinates. The input tensor must have at least four dimensions, for example NCDHW layout. Otherwise, the operator throws an exception.
+    - Finds the bounding boxes of the connected components (objects) in a segmentation mask and returns the bounding box of one randomly selected object. The ``format`` argument sets how the box is returned: ``"anchor_shape"`` (default) returns anchor and shape tensors, ``"start_end"`` returns start and end tensors, and ``"box"`` returns a single tensor with the concatenated start and end coordinates. The input tensor must have exactly four non-batch dimensions, that is, a five-dimensional tensor, for example NCDHW layout. Any other rank throws an exception.
 
 Use ``fn.roi_random_crop`` or ``fn.random_object_bbox`` to generate the ``anchor`` for ``fn.slice``. 
 
@@ -238,6 +248,14 @@ These operators perform calculations on tensors and are typically used between o
 
   * - Operator
     - Description
+  * - ``fn.threshold``
+    - Applies thresholding to an image, producing a black-and-white binary mask that records whether each pixel falls within the bounds set by ``min`` and ``max``. The bounds are given for each channel or for each sample. Their valid range depends on the data type: 0 to 255 for 8-bit unsigned, -128 to 127 for 8-bit signed, and 0.0 to 1.0 for 16- and 32-bit float. If ``min`` is greater than ``max``, or either bound is outside that range, the output is an all-black image.
+  * - ``fn.bitwise_ops``
+    - Applies a bitwise operation to images. The ``op`` argument selects the operation: ``BITWISE_AND``, ``BITWISE_OR``, ``BITWISE_XOR``, or ``BITWISE_NOT``. ``BITWISE_NOT`` uses only the first input.
+  * - ``fn.magnitude``
+    - Computes the magnitude of a complex tensor. Unlike most augmentations, this operator takes two inputs: the real part and the imaginary part.
+  * - ``fn.phase``
+    - Computes the phase of a complex tensor. Like ``fn.magnitude``, it takes two inputs: the real part and the imaginary part.
   * - ``fn.normalize``
     - Normalizes the input by removing the mean and dividing by the standard deviation: ``out = scale * (in - mean) / stddev + shift``. The mean and standard deviation can be calculated for the axes you specify, or you can provide them using the ``mean`` and ``stddev`` arguments.
   * - ``fn.transpose``
@@ -246,10 +264,6 @@ These operators perform calculations on tensors and are typically used between o
     - Computes the natural logarithm of each input element.
   * - ``fn.log1p``
     - Computes the natural logarithm of 1 + each input element.
-  * - ``fn.magnitude``
-    - Computes the magnitude of complex input images.
-  * - ``fn.phase``
-    - Computes the phase of complex input images.
   * - ``fn.tensor_add_tensor_float``
     - Adds one tensor to another.
   * - ``fn.tensor_mul_scalar_float``

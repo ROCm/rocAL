@@ -42,27 +42,36 @@ To learn how to add augmentations to a pipeline, see :doc:`Using augmentations i
     - Examples
   * - Color
     - Change the color, brightness, contrast, or tone of an image without changing its shape or size.
-    - Blend, Brightness, Color Temperature, Color Twist, Contrast, Exposure, Gamma, Hue, Saturation, Vignette
+    - Blend, Brightness, Color Temperature, Color Twist, Contrast, Exposure, Gamma, Hue, Saturation, Lookup Table (LUT)
   * - Effects
     - Add visual effects, noise, or degradation to an image. Use them to make a model robust to imperfect input.
-    - Fog, Jitter, Pixelization, Rain, Snow, Salt and Pepper Noise, Gaussian Noise, Shot Noise, Water
+    - Fog, Jitter, Pixelization, Rain, Snow, Vignette, Posterize, Solarize, Gaussian Noise, Salt and Pepper Noise, Water
+  * - Filters
+    - Apply a spatial filter to each pixel, using the pixels around it.
+    - Blur, Gaussian Filter, Median Filter, Dilate, Erode
   * - Geometry
     - Change the size, position, orientation, or shape of an image, or select a region of it.
-    - Crop, Crop Mirror Normalization, Crop Resize, Fisheye Lens, Flip, Lens Correction, Random Crop, Resize, Resize Crop Mirror, Rotation, Warp Affine, Warp Perspective
+    - Crop, Crop Mirror Normalization, Crop and Patch, Crop Resize, Fisheye Lens, Flip (horizontal, vertical, and depth), Lens Correction, Random Crop, Resize, Resize Crop Mirror, Rotation, Warp Affine, Warp Perspective
   * - Volumetric and tensor
-    - Operate on multidimensional tensors, such as flipping along the depth dimension or slicing and cropping a region of a 3D volume. 
-    - Flip (depth), Slice, ROI Random Crop, Random Object Bounding Box
+    - Operate on multidimensional tensors, such as flipping along the depth dimension or slicing and cropping a region of a 3D volume.
+    - Slice, ROI Random Crop, Random Object Bounding Box
   * - Audio
     - Prepare audio signals for training and inference.
     - Preemphasis Filter, Spectrogram, Mel Filter Bank, To Decibels, Resample, Nonsilent Region
-  * - Math and utility
-    - Perform calculations on tensors, prepare labels, copy data, or add your own code to a pipeline.
-    - Normalize, Transpose, Tensor Sum, One Hot, Copy, Python Function
+  * - Math and tensor operators
+    - Perform calculations on tensors, such as normalization, thresholding, and bitwise operations.
+    - Normalize, Threshold, Bitwise Operations, Magnitude, Phase, Transpose, Tensor Sum
+  * - Utility operators
+    - Prepare labels, copy data, add your own code to a pipeline, or support object detection.
+    - One Hot, Copy, Python Function, Box Encoder, Box IoU Matcher
+  * - Random number generation
+    - Generate random values to pass to augmentation arguments, so that each image in a batch gets a different value.
+    - Uniform, Coin Flip, Random Uniform, Random Normal
 
 Readers
 =======
 
-Readers load data and its metadata from a dataset and pass it to a decoder. Table 2 lists the readers in ``amd.rocal.readers``. 
+Readers identify the samples in a dataset and read their metadata and labels. Depending on the reader, the data is then decoded by a separate decoder, by the reader itself, or not at all. Table 2 lists the readers in ``amd.rocal.readers``. 
 For the complete parameter lists, see the :doc:`readers Python API reference <../doxygen/html/readers_8py>`.
 
 .. list-table:: Table 2. Readers available through rocAL
@@ -74,7 +83,7 @@ For the complete parameter lists, see the :doc:`readers Python API reference <..
     - Description
   * - File Reader
     - ``readers.file``
-    - Reads files, such as images or audio, from a list of files in a folder or folders, or from a file list. Returns each file with its label.
+    - Builds the list of files, such as images or audio, from a folder or folders or from a file list, and provides their labels as metadata. The file contents are read by the decoder, which takes its own ``file_root`` or ``path`` argument.
   * - Video Reader
     - ``readers.video``
     - Reads and decodes video from a list of files in a folder or folders, and returns the video as sequences of frames. Optionally returns the frame numbers and timestamps.
@@ -86,10 +95,10 @@ For the complete parameter lists, see the :doc:`readers Python API reference <..
     - Reads sequences of image files from a folder.
   * - Caffe LMDB Reader
     - ``readers.caffe``
-    - Reads (key, value) pairs from Caffe LMDB.
+    - Reads (key, value) pairs from Caffe LMDB. This reader is available only if rocAL is built with LMDB support.
   * - Caffe2 LMDB Reader
     - ``readers.caffe2``
-    - Reads (key, value) pairs from Caffe2 LMDB.
+    - Reads (key, value) pairs from Caffe2 LMDB. This reader is available only if rocAL is built with LMDB support.
   * - COCO Reader - file source and keypoints
     - ``readers.coco``
     - Reads images and JSON annotations from COCO dataset.
