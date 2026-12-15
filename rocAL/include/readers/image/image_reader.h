@@ -338,6 +338,12 @@ class Reader {
     //! Restores current file index during checkpoint resume.
     virtual void set_curr_file_idx(unsigned idx) { _curr_file_idx = idx; }
 
+    //! Returns the number of items read in the current epoch, for checkpointing/resume.
+    virtual int get_read_counter() const { return _read_counter; }
+
+    //! Restores the number of items read in the current epoch during checkpoint resume.
+    virtual void set_read_counter(int read_counter) { _read_counter = read_counter; }
+
    protected:
     ShardingInfo _sharding_info = ShardingInfo();  // The members of ShardingInfo determines how the data is distributed among the shards and how the last batch is processed by the pipeline.
     std::vector<unsigned> _shard_start_idx_vector, _shard_end_idx_vector;   // Holds the start and end idx of the file names vector for each shard

@@ -238,6 +238,7 @@ ImageLoader::load_routine() {
                             ERR("Checkpointing: reader RNG state not available, using default RNG state");
                         }
                         _decoded_data_info._loader_state.curr_file_idx = _image_loader->get_curr_file_idx();
+                        _decoded_data_info._loader_state.read_counter = _image_loader->get_read_counter();
                     }
                     if (_randombboxcrop_meta_data_reader) {
                         _crop_image_info._crop_image_coords = _image_loader->get_batch_random_bbox_crop_coords();
@@ -400,6 +401,10 @@ void ImageLoader::restore_from_state(const LoaderState& s) {
     }
     _image_loader->set_rng_state(s.rng);
     _image_loader->set_curr_file_idx(s.curr_file_idx);
+    // Restore the epoch progress with the file index. Both reset() and the end of the epoch depend on it.
+    // A checkpoint written before the counter was saved leaves it unknown and the reader's counter alone.
+    if (s.read_counter >= 0)
+        _image_loader->set_read_counter(s.read_counter);
 
     _remaining_image_count = _dataset_size;  // Reset remaining count based on restored position.
     if (!_loop && s.curr_file_idx > 0) {

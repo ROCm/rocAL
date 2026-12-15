@@ -79,6 +79,10 @@ class ImageReadAndDecode {
     unsigned get_curr_file_idx() const { return _reader->get_curr_file_idx(); }
     //! Restores current file index during checkpoint resume.
     void set_curr_file_idx(unsigned idx) { _reader->set_curr_file_idx(idx); }
+    //! Returns the number of items read in the current epoch for checkpoint capture.
+    int get_read_counter() const { return _reader->get_read_counter(); }
+    //! Restores the number of items read in the current epoch during checkpoint resume.
+    void set_read_counter(int read_counter) { _reader->set_read_counter(read_counter); }
 
    private:
     std::vector<std::shared_ptr<Decoder>> _decoder;
