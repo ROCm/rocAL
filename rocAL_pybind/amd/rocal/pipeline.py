@@ -27,14 +27,28 @@ import rocal_pybind as b
 import amd.rocal.types as types
 import numpy as np
 import ctypes
+import atexit
 import functools
 import inspect
 import threading
+import weakref
 
 # The pipeline a `with` block makes current is per thread: operators are added to the graph of
 # the pipeline on top of the calling thread's stack. A stack rather than a single value, so that
 # leaving a nested `with` block restores the pipeline that was current around it.
 _pipeline_stack = threading.local()
+
+# Pipelines not yet released. A pipeline still alive at exit keeps its loader and decoder threads
+# running while the process tears down the libraries they are executing in (rocDecode, libva,
+# HIP), and an iterator's __del__ cannot be relied on to release it: once interpreter teardown has
+# cleared rocal_pybind's globals, rocalRelease is None there.
+_live_pipelines = weakref.WeakSet()
+
+
+@atexit.register
+def _release_live_pipelines():
+    for pipeline in list(_live_pipelines):
+        pipeline.rocal_release()
 
 
 def _current_pipeline_stack():
@@ -98,6 +112,7 @@ class Pipeline(object):
             print("Pipeline has been created succesfully")
         else:
             raise Exception("Failed creating the pipeline")
+        _live_pipelines.add(self)
 
         self._check_ops = ["CropMirrorNormalize"]
         self._check_crop_ops = ["Resize"]
@@ -322,8 +337,20 @@ class Pipeline(object):
     def get_remaining_images(self):
         return b.getRemainingImages(self._handle)
 
+    def __del__(self):
+        self.rocal_release()
+
     def rocal_release(self):
-        return b.rocalRelease(self._handle)
+        # rocalRelease() deletes the context, so a second call on the same handle is a double free.
+        # Iterators and Pipeline.__del__ may release the pipeline after the user or the exit hook
+        # has, and that can be late enough in interpreter teardown that this module's globals are
+        # None: the already-released path must not touch any of them.
+        if self._handle is None:
+            return None
+        status = b.rocalRelease(self._handle)
+        self._handle = None
+        _live_pipelines.discard(self)
+        return status
 
     def rocal_reset_loaders(self):
         return b.rocalResetLoaders(self._handle)
