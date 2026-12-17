@@ -113,7 +113,11 @@ void RingBuffer::unblock_reader() {
 }
 
 void RingBuffer::release_all_blocked_calls() {
-    _dont_block = true;
+    {
+        // Set under the lock the waiters check it with, so a thread about to wait cannot miss it.
+        std::lock_guard<std::mutex> lock(_lock);
+        _dont_block = true;
+    }
     unblock_reader();
     unblock_writer();
 }

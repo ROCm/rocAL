@@ -55,6 +55,13 @@ void Reader::skip_unread_batches() {
         incremenet_read_ptr();
 }
 
+int Reader::estimate_read_counter(unsigned curr_file_idx) const {
+    if (_shard_id >= _shard_start_idx_vector.size())
+        return 0;
+    const unsigned shard_start_idx = _shard_start_idx_vector[_shard_id];
+    return (curr_file_idx > shard_start_idx) ? static_cast<int>(curr_file_idx - shard_start_idx) : 0;
+}
+
 void Reader::compute_start_and_end_idx_of_all_shards() {
     for (uint32_t shard_id = 0; shard_id < _shard_count; shard_id++) {
         auto start_idx_of_shard = (_file_count_all_shards * shard_id) / _shard_count;

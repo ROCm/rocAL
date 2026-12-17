@@ -642,7 +642,9 @@ MasterGraph::reset() {
     }
     // stop the internal processing thread so that the
     _processing = false;
-    _ring_buffer.unblock_writer();
+    // A single wake up is not enough once the ring buffer is full; see stop_processing(). The ring buffer
+    // reset below makes it block again.
+    _ring_buffer.release_all_blocked_calls();
     if (_output_thread.joinable())
         _output_thread.join();
     _set_device_id = false;
@@ -1295,8 +1297,10 @@ void MasterGraph::start_processing() {
 
 void MasterGraph::stop_processing() {
     _processing = false;
-    _ring_buffer.unblock_reader();
-    _ring_buffer.unblock_writer();
+    // With checkpointing the output thread waits for ring buffer space twice per batch, so a single
+    // wake up can be taken by the first wait and leave it blocked in the second, which nothing would
+    // ever free. Release every blocked call; callers reset the ring buffer once the thread has exited.
+    _ring_buffer.release_all_blocked_calls();
     if (_output_thread.joinable())
         _output_thread.join();
 }
@@ -2517,6 +2521,9 @@ void MasterGraph::restore_from_serialized_checkpoint(const std::string &serializ
     }
     _ring_buffer.reset();
     _first_run = true;
+    // A pipeline that read its epoch to the end before the restore has this set, and run() would report
+    // no more data although the restored loaders have images left.
+    _output_routine_finished_processing = false;
 
     rocal_proto::Checkpoint checkpoint;  // Parsed checkpoint protobuf.
     if (!checkpoint.ParseFromString(serialized_ckpt)) {

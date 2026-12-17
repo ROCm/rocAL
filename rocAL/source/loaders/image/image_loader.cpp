@@ -402,14 +402,15 @@ void ImageLoader::restore_from_state(const LoaderState& s) {
     _image_loader->set_rng_state(s.rng);
     _image_loader->set_curr_file_idx(s.curr_file_idx);
     // Restore the epoch progress with the file index. Both reset() and the end of the epoch depend on it.
-    // A checkpoint written before the counter was saved leaves it unknown and the reader's counter alone.
-    if (s.read_counter >= 0)
-        _image_loader->set_read_counter(s.read_counter);
+    // A checkpoint with no count (written by an earlier build, or before the first batch was captured) has
+    // it derived from the file index. Leaving the reader's own count would keep the reads this pipeline
+    // prefetched from the start of the dataset, which do not belong to the restored position.
+    const int read_counter = (s.read_counter >= 0) ? s.read_counter : _image_loader->estimate_read_counter(s.curr_file_idx);
+    _image_loader->set_read_counter(read_counter);
 
-    _remaining_image_count = _dataset_size;  // Reset remaining count based on restored position.
-    if (!_loop && s.curr_file_idx > 0) {
-        _remaining_image_count = (_dataset_size > s.curr_file_idx) ? (_dataset_size - s.curr_file_idx) : 0;
-    }
+    // The images left in the restored epoch follow from the reader's progress. The file index cannot give
+    // them: it is an absolute index that includes the shard start and any skip applied at the last reset.
+    _remaining_image_count = _loop ? _dataset_size : _image_loader->count();
 
     // Restart loading thread to resume prefetching from the restored state.
     {

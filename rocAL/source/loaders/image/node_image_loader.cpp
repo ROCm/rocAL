@@ -138,7 +138,9 @@ std::string ImageLoaderNode::serialize_state(const std::shared_ptr<OperatorCheck
     proto_state.set_iteration_number(static_cast<int64_t>(loader_state.iteration_number));
     proto_state.set_rng(SerializeRNGToString(loader_state.rng));
     proto_state.set_curr_file_idx(static_cast<uint32_t>(loader_state.curr_file_idx));
-    proto_state.set_read_counter(static_cast<int32_t>(loader_state.read_counter));
+    // Leave the count out when no batch has been captured yet, so a restore does not read -1 as a count.
+    if (loader_state.read_counter >= 0)
+        proto_state.set_read_counter(static_cast<int32_t>(loader_state.read_counter));
     return proto_state.SerializeAsString();
 }
 

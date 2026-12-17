@@ -83,6 +83,8 @@ class ImageReadAndDecode {
     int get_read_counter() const { return _reader->get_read_counter(); }
     //! Restores the number of items read in the current epoch during checkpoint resume.
     void set_read_counter(int read_counter) { _reader->set_read_counter(read_counter); }
+    //! Derives the number of items read in the epoch from a file index, for checkpoints with no saved count.
+    int estimate_read_counter(unsigned curr_file_idx) const { return _reader->estimate_read_counter(curr_file_idx); }
 
    private:
     std::vector<std::shared_ptr<Decoder>> _decoder;

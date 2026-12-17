@@ -34,7 +34,7 @@ struct LoaderState {
     int64_t iteration_number = 0;  //!< Iteration number at capture time.
     std::mt19937 rng{};            //!< Reader RNG state for deterministic resume.
     unsigned curr_file_idx = 0;    //!< Current file index in the reader.
-    int read_counter = -1;         //!< Items read in the current epoch; -1 if unknown (checkpoint written before this field).
+    int read_counter = -1;         //!< Items read in the current epoch; -1 until a batch is captured, and in a checkpoint written before this field.
 };
 
 struct DecodedDataInfo {

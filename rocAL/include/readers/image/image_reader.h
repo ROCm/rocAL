@@ -320,6 +320,11 @@ class Reader {
     //! is read to its end, and in loop mode, which has no epoch end.
     void skip_unread_batches();
 
+    //! Number of items of the current epoch that were read when the reader stands at file index
+    //! `curr_file_idx`, counted from the start of its shard. Used to restore the epoch progress from a
+    //! checkpoint that holds only the file index. Returns 0 when the reader has no shard bounds.
+    int estimate_read_counter(unsigned curr_file_idx) const;
+
     virtual ~Reader() = default;
 
     virtual std::string get_root_folder_path() { return {}; }
