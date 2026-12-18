@@ -355,12 +355,17 @@ class Pipeline(object):
                 handle = self._handle
                 if handle is None:
                     return None
-                self._handle = None
-        else:
-            handle = self._handle
+                try:
+                    return b.rocalRelease(handle)
+                finally:
+                    self._handle = None
+                    _live_pipelines.discard(self)
+        handle = self._handle
+        try:
+            return b.rocalRelease(handle)
+        finally:
             self._handle = None
-        _live_pipelines.discard(self)
-        return b.rocalRelease(handle)
+            _live_pipelines.discard(self)
 
     def rocal_reset_loaders(self):
         return b.rocalResetLoaders(self._handle)
