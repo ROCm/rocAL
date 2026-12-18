@@ -189,20 +189,61 @@ run_scenario(
     "rocalRelease triggering cyclic GC re-enters release without deadlock",
     """\
     # A rocalRelease that triggers cyclic GC can finalize another iterator referencing the same
-    # pipeline on this thread, re-entering release() while its lock is held. A non-reentrant lock
-    # would deadlock; the handle is cleared before the native call, so re-entry is a no-op.
+    # pipeline on this thread, re-entering release() while native teardown is in progress. The lock
+    # is not held across the native call, so re-entry just observes _releasing and returns.
     pipe = make_pipeline()
     it = make_iterator(pipe)
     it._self_ref = it  # reference cycle so only gc.collect() collects it
     del it
 
     def _gc_then_release(handle):
-        gc.collect()  # finalizes the cyclic iterator -> loader.rocal_release() re-enters release()
+        gc.collect()  # finalizes the cyclic iterator -> loader.rocal_release(wait=False) re-enters
         return _counting_release(handle)
 
     pl.b.rocalRelease = _gc_then_release
     pipe.rocal_release()  # must return without deadlocking
     assert pipe._release_state.released, "release did not complete"
+    """,
+)
+
+run_scenario(
+    "worker-thread finalizer re-entering during native teardown does not deadlock",
+    """\
+    # Mimics fn.python_function: native rocalRelease holds no Python lock and blocks until worker
+    # threads join. While the main thread's release is mid-native-call, a *different* thread (a
+    # stand-in for a rocAL worker whose callback GC-finalizes an iterator for this same pipeline)
+    # re-enters release() via an iterator __del__ (wait=False). It must return immediately instead
+    # of blocking on the lock, or native teardown -- which is waiting on that worker -- would hang.
+    pipe = make_pipeline()
+    state = pipe._release_state
+
+    in_native = threading.Event()
+    worker_done = threading.Event()
+    worker_blocked = [False]
+
+    def _blocking_release(handle):
+        in_native.set()
+        # Hold inside the native call until the worker has re-entered and returned.
+        if not worker_done.wait(timeout=10.0):
+            worker_blocked[0] = True  # worker never returned -> it deadlocked on the lock
+        return _counting_release(handle)
+
+    pl.b.rocalRelease = _blocking_release
+
+    def _worker():
+        assert in_native.wait(timeout=10.0), "native release never started"
+        it = make_iterator(pipe)  # its __del__ calls loader.rocal_release(wait=False)
+        del it  # finalizer re-enters release() while teardown is in progress; must not block
+        worker_done.set()
+
+    t = threading.Thread(target=_worker)
+    t.start()
+    pipe.rocal_release()  # explicit (wait=True): claims and runs native teardown
+    t.join(timeout=10.0)
+
+    assert worker_done.is_set(), "worker finalizer blocked on in-progress release (deadlock)"
+    assert not worker_blocked[0], "native teardown saw the worker fail to return in time"
+    assert state.released, "release did not complete"
     """,
 )
 

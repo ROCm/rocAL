@@ -69,7 +69,7 @@ class ROCALGenericImageIterator(object):
         return self
 
     def __del__(self):
-        self.loader.rocal_release()
+        self.loader.rocal_release(wait=False)
 
 
 class ROCALGenericIteratorDetection(object):
@@ -182,7 +182,7 @@ class ROCALGenericIteratorDetection(object):
         return self
 
     def __del__(self):
-        self.loader.rocal_release()
+        self.loader.rocal_release(wait=False)
 
     def __len__(self):
         return self.iterator_length

@@ -222,7 +222,7 @@ class ROCALJaxIterator(object):
     def __del__(self):
         """Releases the rocAL resources."""
         for pipeline in self.pipelines:
-            pipeline.rocal_release()
+            pipeline.rocal_release(wait=False)
 
 
 def get_spec_for_array(jax_array):
