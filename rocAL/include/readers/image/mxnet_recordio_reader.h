@@ -80,7 +80,7 @@ class MXNetRecordIOReader : public Reader {
     int64_t _last_seek_pos;
     int64_t _last_data_size;
     //!< _file_count_all_shards total_number of files in to figure out the max_batch_size (usually needed for distributed training).
-    void incremenet_read_ptr();
+    void incremenet_read_ptr() override;
     int release();
     void read_image(unsigned char* buff, int64_t seek_position, int64_t data_size);
     void read_image_names();

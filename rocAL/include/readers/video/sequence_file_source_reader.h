@@ -99,7 +99,7 @@ class SequenceFileSourceReader : public Reader {
     int _read_counter = 0;
     //!< _sequence_count_all_shards total_number of sequences in to figure out the max_batch_size (usually needed for distributed training).
     size_t _sequence_count_all_shards;
-    void incremenet_read_ptr();
+    void incremenet_read_ptr() override;
     int release();
     size_t get_sequence_shard_id();
     void incremenet_sequence_id() { _sequence_id++; }

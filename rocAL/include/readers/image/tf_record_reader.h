@@ -92,7 +92,7 @@ class TFRecordReader : public Reader {
     rocal::tensorflow::Example _single_example;
     rocal::tensorflow::Features _features;
     rocal::tensorflow::Feature _single_feature;
-    void incremenet_read_ptr();
+    void incremenet_read_ptr() override;
     int release();
     Reader::Status read_image(unsigned char *buff, std::string record_file_name, uint file_size);
     Reader::Status read_image_names(std::ifstream &file_contents, uint file_size);

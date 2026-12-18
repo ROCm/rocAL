@@ -141,4 +141,6 @@ message LoaderState {
   optional int64 iteration_number = 3;
   // Current file index within the reader.
   optional uint32 curr_file_idx = 4;
+  // Items the reader has read in the current epoch.
+  optional int32 read_counter = 5;
 }

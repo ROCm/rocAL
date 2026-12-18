@@ -313,6 +313,18 @@ class Reader {
 
     virtual unsigned count_items();
 
+    //! Moves the read pointer over the batches of the current epoch that have not been read yet, so the
+    //! reader is left where reading the epoch to its end would have left it. A loader calls this before
+    //! reset() because it drops the batches it prefetched but never handed out, which leaves the pointer
+    //! part way through the dataset and the next epoch starting from there. Does nothing once the epoch
+    //! is read to its end, and in loop mode, which has no epoch end.
+    void skip_unread_batches();
+
+    //! Number of items of the current epoch that were read when the reader stands at file index
+    //! `curr_file_idx`, counted from the start of its shard. Used to restore the epoch progress from a
+    //! checkpoint that holds only the file index. Returns 0 when the reader has no shard bounds.
+    int estimate_read_counter(unsigned curr_file_idx) const;
+
     virtual ~Reader() = default;
 
     virtual std::string get_root_folder_path() { return {}; }
@@ -331,6 +343,12 @@ class Reader {
     //! Restores current file index during checkpoint resume.
     virtual void set_curr_file_idx(unsigned idx) { _curr_file_idx = idx; }
 
+    //! Returns the number of items read in the current epoch, for checkpointing/resume.
+    virtual int get_read_counter() const { return _read_counter; }
+
+    //! Restores the number of items read in the current epoch during checkpoint resume.
+    virtual void set_read_counter(int read_counter) { _read_counter = read_counter; }
+
    protected:
     ShardingInfo _sharding_info = ShardingInfo();  // The members of ShardingInfo determines how the data is distributed among the shards and how the last batch is processed by the pipeline.
     std::vector<unsigned> _shard_start_idx_vector, _shard_end_idx_vector;   // Holds the start and end idx of the file names vector for each shard
@@ -343,9 +361,13 @@ class Reader {
     bool _pad_last_batch_repeated = false;  // Determines if last file is to be repeated for padding the batch.
     int32_t _shard_size = -1;   // Size of the shard
     size_t _batch_size = 1;
-    bool _loop;
+    bool _loop = false;
     bool _shuffle;
     int _read_counter = 0;
+
+    //! Steps the read pointer over one item, the way reading it does. Readers that walk a list of files
+    //! override this to move _curr_file_idx as well; the default only counts the item as read.
+    virtual void incremenet_read_ptr() { _read_counter++; }
 
     //! Modified the file idx, and sets the current file idx to be processed
     void increment_curr_file_idx(size_t dataset_size);

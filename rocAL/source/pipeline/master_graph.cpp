@@ -635,14 +635,16 @@ MasterGraph::reset() {
     // pointer past them, starting the next epoch part way through the shard. Only skip when the
     // pipeline is otherwise healthy: a stopped worker, or a stored processing error that only
     // start_processing() clears, still needs the reset to recover.
-    if (_first_run && _processing) {
+    if (_first_run && _processing && !_restored_from_checkpoint) {
         std::lock_guard<std::mutex> lock(_process_exception_lock);
         if (!_process_exception)
             return Status::OK;
     }
     // stop the internal processing thread so that the
     _processing = false;
-    _ring_buffer.unblock_writer();
+    // A single wake up is not enough once the ring buffer is full; see stop_processing(). The ring buffer
+    // reset below makes it block again.
+    _ring_buffer.release_all_blocked_calls();
     if (_output_thread.joinable())
         _output_thread.join();
     _set_device_id = false;
@@ -658,6 +660,7 @@ MasterGraph::reset() {
         loader_module->reset();
     // restart processing of the images
     _first_run = true;
+    _restored_from_checkpoint = false;
     _output_routine_finished_processing = false;
     start_processing();
     return Status::OK;
@@ -1295,8 +1298,10 @@ void MasterGraph::start_processing() {
 
 void MasterGraph::stop_processing() {
     _processing = false;
-    _ring_buffer.unblock_reader();
-    _ring_buffer.unblock_writer();
+    // With checkpointing the output thread waits for ring buffer space twice per batch, so a single
+    // wake up can be taken by the first wait and leave it blocked in the second, which nothing would
+    // ever free. Release every blocked call; callers reset the ring buffer once the thread has exited.
+    _ring_buffer.release_all_blocked_calls();
     if (_output_thread.joinable())
         _output_thread.join();
 }
@@ -2517,6 +2522,9 @@ void MasterGraph::restore_from_serialized_checkpoint(const std::string &serializ
     }
     _ring_buffer.reset();
     _first_run = true;
+    // A pipeline that read its epoch to the end before the restore has this set, and run() would report
+    // no more data although the restored loaders have images left.
+    _output_routine_finished_processing = false;
 
     rocal_proto::Checkpoint checkpoint;  // Parsed checkpoint protobuf.
     if (!checkpoint.ParseFromString(serialized_ckpt)) {
@@ -2572,6 +2580,8 @@ void MasterGraph::restore_from_serialized_checkpoint(const std::string &serializ
             _remaining_count = std::min(_remaining_count, static_cast<int>(_loader_modules[i]->remaining_count()));
         }
     }
+
+    _restored_from_checkpoint = true;
 
     if (processing) {
         // Resume processing thread if it was running before restore.

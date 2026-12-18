@@ -151,7 +151,9 @@ void FileSourceReader::reset() {
 
     _read_counter = 0;
 
-    if (_sharding_info.last_batch_policy == RocalBatchPolicy::DROP) {  // Skipping the dropped batch in next epoch
+    // Skip only when a batch was actually dropped. count_items() holds a batch back under the same
+    // condition; skipping unconditionally drifts every later epoch when the shard divides evenly.
+    if (_sharding_info.last_batch_policy == RocalBatchPolicy::DROP && _last_batch_padded_size != 0) {
         for (uint i = 0; i < _batch_size; i++)
             increment_curr_file_idx(_file_names.size());
     }

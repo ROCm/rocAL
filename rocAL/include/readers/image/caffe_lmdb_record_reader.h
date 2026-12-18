@@ -87,7 +87,7 @@ class CaffeLMDBRecordReader : public Reader {
     MDB_txn *_mdb_txn, *_read_mdb_txn;
     MDB_cursor *_mdb_cursor, *_read_mdb_cursor;
     uint _file_byte_size;
-    void incremenet_read_ptr();
+    void incremenet_read_ptr() override;
     int release();
     void read_image(unsigned char* buff, std::string _file_name);
     void read_image_names();

@@ -72,7 +72,7 @@ class WebDatasetSourceReader : public Reader {
     std::string _last_id;
     std::string _last_file_name;
     std::vector<std::string> _index_name_list;
-    void incremenet_read_ptr();
+    void incremenet_read_ptr() override;
     int release();
     void parse_tar_files(std::vector<SampleDescription> &samples_container, std::vector<ComponentDescription> &components_container, std::unique_ptr<std::ifstream> &tar_file);
     void parse_index_files(std::vector<SampleDescription> &samples_container,
