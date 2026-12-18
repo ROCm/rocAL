@@ -45,6 +45,7 @@ Usage: python3 reset_partial_epoch_test.py [cpu|gpu] [image_folder]
 
 import os
 import sys
+import time
 
 import numpy as np
 
@@ -166,6 +167,12 @@ def check_restore(path, device, name, policy, pad, shuffle=False, batches=CHECKP
 
     pipe, iterator = build(path, device, policy, pad, shuffle, True, shard_id, num_shards)
     pipe.restore_checkpoint(serialized_ckpt=checkpoint)
+    if not expected[0]:
+        # Let the output thread mark the exhausted restored epoch finished before run()/reset()
+        # so reset() is tested against the completed-epoch state rather than racing it.
+        deadline = time.monotonic() + 1.0
+        while not pipe.is_empty() and time.monotonic() < deadline:
+            time.sleep(0.01)
     failures = 0
     for epoch in range(1 + EPOCHS_AFTER_RESET):
         if epoch:
@@ -189,6 +196,7 @@ def main():
         path = sys.argv[2]
 
     failures = 0
+    batches_by_policy = {}
     for name, policy, pad in POLICIES:
         pipe, iterator = build(path, device, policy, pad)
         control = []
@@ -196,6 +204,7 @@ def main():
             control.append(read_epoch(pipe, iterator)[0])
             iterator.reset()
         batches_per_epoch = -(-len(control[0]) // BATCH_SIZE)
+        batches_by_policy[name] = batches_per_epoch
         del iterator
 
         for stop in range(1, batches_per_epoch):
@@ -217,6 +226,8 @@ def main():
         failures += check_restore(path, device, name, policy, pad)
     failures += check_restore(path, device, *POLICIES[0], shuffle=True)
     failures += check_restore(path, device, *POLICIES[0], shard_id=1, num_shards=2)
+    # Final-batch checkpoint: restored epoch has 0 remaining items, followed by reset() for next epochs.
+    failures += check_restore(path, device, *POLICIES[0], batches=batches_by_policy[POLICIES[0][0]])
 
     if failures:
         print(f"\n{failures} epoch(s) differ from the control: reset() after a partly consumed epoch left the "

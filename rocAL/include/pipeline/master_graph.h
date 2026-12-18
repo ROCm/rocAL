@@ -258,6 +258,7 @@ private:
     std::shared_ptr<MetaDataGraph> _meta_data_graph = nullptr;
     std::shared_ptr<RandomBBoxCrop_MetaDataReader> _randombboxcrop_meta_data_reader = nullptr;
     bool _first_run = true;
+    bool _restored_from_checkpoint = false;
     bool _processing;                                                             //!< Indicates if internal processing thread should keep processing or not
     bool _released = false;                                                       //!< Set by release() so a second call is a no-op instead of touching freed resources
     std::mutex _process_exception_lock;

@@ -635,7 +635,7 @@ MasterGraph::reset() {
     // pointer past them, starting the next epoch part way through the shard. Only skip when the
     // pipeline is otherwise healthy: a stopped worker, or a stored processing error that only
     // start_processing() clears, still needs the reset to recover.
-    if (_first_run && _processing) {
+    if (_first_run && _processing && !_restored_from_checkpoint) {
         std::lock_guard<std::mutex> lock(_process_exception_lock);
         if (!_process_exception)
             return Status::OK;
@@ -660,6 +660,7 @@ MasterGraph::reset() {
         loader_module->reset();
     // restart processing of the images
     _first_run = true;
+    _restored_from_checkpoint = false;
     _output_routine_finished_processing = false;
     start_processing();
     return Status::OK;
@@ -2579,6 +2580,8 @@ void MasterGraph::restore_from_serialized_checkpoint(const std::string &serializ
             _remaining_count = std::min(_remaining_count, static_cast<int>(_loader_modules[i]->remaining_count()));
         }
     }
+
+    _restored_from_checkpoint = true;
 
     if (processing) {
         // Resume processing thread if it was running before restore.
