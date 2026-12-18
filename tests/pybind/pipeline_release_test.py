@@ -41,11 +41,23 @@ def check(condition, description, detail=''):
 
 def run_scenario(name, body):
     script = textwrap.dedent("""\
+        import base64
+        import gc
+        import os
+        import shutil
+        import tempfile
         import threading
         import time
+        import numpy as np
+        import amd.rocal.fn as fn
         import amd.rocal.pipeline as pl
+        import amd.rocal.types as types
         from amd.rocal.pipeline import Pipeline
         from amd.rocal.plugin.generic import ROCALGenericIterator
+
+        _TINY_JPEG = base64.b64decode(
+            "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwC1RRRXjnMf/9k="
+        )
 
         _orig_release = pl.b.rocalRelease
         _release_count = 0
@@ -109,9 +121,30 @@ run_scenario(
 )
 
 run_scenario(
-    "unreleased pipeline at process exit",
+    "unreleased built pipeline with active reader at process exit",
     """\
-    pipe = make_pipeline()
+    tmpdir = tempfile.mkdtemp(prefix="rocal_release_test_")
+    try:
+        cls_dir = os.path.join(tmpdir, "c0")
+        os.makedirs(cls_dir)
+        for i in range(8):
+            with open(os.path.join(cls_dir, f"{i:02d}.jpg"), "wb") as f:
+                f.write(_TINY_JPEG)
+
+        pipe = Pipeline(batch_size=2, num_threads=2, device_id=0, rocal_cpu=True)
+        with pipe:
+            jpegs, _ = fn.readers.file(file_root=tmpdir)
+            decoded = fn.decoders.image(jpegs, file_root=tmpdir, output_type=types.RGB)
+            out = fn.resize(decoded, resize_width=16, resize_height=16)
+            pipe.set_outputs(out)
+        pipe.build()
+        assert pipe.rocal_run() == 0
+        tensor = pipe.get_output_tensors()[0]
+        buf = np.empty(tensor.dimensions(), dtype=np.float32)
+        tensor.copy_data(buf)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    # Intentionally omit pipe.rocal_release(); atexit must stop loader threads and release once.
     """,
 )
 
@@ -132,6 +165,7 @@ run_scenario(
 
     pl.b.rocalRelease = _slow_release
     pipe = make_pipeline()
+    state = pipe._release_state
 
     t = threading.Thread(target=pipe.rocal_release, daemon=True)
     t.start()
@@ -141,7 +175,41 @@ run_scenario(
     pl._release_live_pipelines()
     assert finished.is_set(), "atexit returned before in-progress release finished"
     assert handle_seen_during_release == [None], f"handle not cleared before teardown: {handle_seen_during_release}"
-    assert pipe not in pl._live_pipelines, "pipeline still in _live_pipelines after release"
+    assert state not in pl._live_releases, "release state still tracked after release"
+    t.join(timeout=5.0)
+    """,
+)
+
+run_scenario(
+    "cyclic GC finalizing pipeline on daemon thread still blocks atexit",
+    """\
+    entered = threading.Event()
+    finished = threading.Event()
+
+    def _slow_release(handle):
+        entered.set()
+        time.sleep(0.1)
+        status = _counting_release(handle)
+        finished.set()
+        return status
+
+    pl.b.rocalRelease = _slow_release
+
+    def _gc_worker():
+        pipe = make_pipeline()
+        pipe._self_ref = pipe  # reference cycle so only cyclic GC collects it
+        del pipe
+        gc.collect()
+
+    t = threading.Thread(target=_gc_worker, daemon=True)
+    t.start()
+    assert entered.wait(timeout=5.0), "cyclic GC finalizer did not start"
+
+    # Even though the Pipeline object is being finalized by cyclic GC, its _ReleaseState
+    # must stay in _live_releases so atexit waits for native teardown to finish.
+    pl._release_live_pipelines()
+    assert finished.is_set(), "atexit returned before cyclic GC teardown finished"
+    assert len(pl._live_releases) == 0, f"leaked release states: {pl._live_releases}"
     t.join(timeout=5.0)
     """,
 )

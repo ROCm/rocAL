@@ -31,24 +31,56 @@ import atexit
 import functools
 import inspect
 import threading
-import weakref
 
 # The pipeline a `with` block makes current is per thread: operators are added to the graph of
 # the pipeline on top of the calling thread's stack. A stack rather than a single value, so that
 # leaving a nested `with` block restores the pipeline that was current around it.
 _pipeline_stack = threading.local()
 
-# Pipelines not yet released. A pipeline still alive at exit keeps its loader and decoder threads
-# running while the process tears down the libraries they are executing in (rocDecode, libva,
-# HIP), and an iterator's __del__ cannot be relied on to release it: once interpreter teardown has
-# cleared rocal_pybind's globals, rocalRelease is None there.
-_live_pipelines = weakref.WeakSet()
+
+class _ReleaseState(object):
+    """Owns a native rocAL context handle independently of the Pipeline object so that
+    cyclic GC collecting the Pipeline cannot drop it from _live_releases while teardown
+    is still in progress."""
+
+    __slots__ = ("handle", "lock", "released")
+
+    def __init__(self, handle):
+        self.handle = handle
+        self.lock = threading.Lock()
+        self.released = False
+
+    def release(self):
+        # Fast path for late __del__ calls after interpreter teardown has cleared module globals.
+        if self.released:
+            return None
+        with self.lock:
+            handle = self.handle
+            if handle is None:
+                return None
+            self.handle = None
+            try:
+                return b.rocalRelease(handle)
+            finally:
+                self.released = True
+                with _live_releases_lock:
+                    _live_releases.discard(self)
+
+
+# Release states for pipelines not yet released. A pipeline still alive at exit keeps its loader
+# and decoder threads running while the process tears down the libraries they are executing in
+# (rocDecode, libva, HIP), and an iterator's __del__ cannot be relied on to release it: once
+# interpreter teardown has cleared rocal_pybind's globals, rocalRelease is None there.
+_live_releases = set()
+_live_releases_lock = threading.Lock()
 
 
 @atexit.register
 def _release_live_pipelines():
-    for pipeline in list(_live_pipelines):
-        pipeline.rocal_release()
+    with _live_releases_lock:
+        states = list(_live_releases)
+    for state in states:
+        state.release()
 
 
 def _current_pipeline_stack():
@@ -89,9 +121,12 @@ class Pipeline(object):
           gpu_id (default 0)
           cpu_threads (default 1)
     This returns a context'''
-    _handle = None
-    _release_lock = None
-    _released = False
+    _release_state = None
+
+    @property
+    def _handle(self):
+        state = self._release_state
+        return None if state is None else state.handle
 
     def __init__(self, batch_size=-1, num_threads=0, device_id=0, seed=1,
                  exec_pipelined=True, prefetch_queue_depth=2,
@@ -99,23 +134,23 @@ class Pipeline(object):
                  rocal_cpu=False, max_streams=-1, default_cuda_stream_priority=0, tensor_layout=types.NCHW, 
                  reverse_channels=False, mean=None, std=None, tensor_dtype=types.FLOAT, output_memory_type=None,
                  deserialized_pipeline_handle=None, enable_checkpointing=False): 
-        self._release_lock = threading.Lock()
-        
         if deserialized_pipeline_handle is not None:
-            self._handle = deserialized_pipeline_handle
+            handle = deserialized_pipeline_handle
         else:
             if (rocal_cpu):
-                self._handle = b.rocalCreate(
+                handle = b.rocalCreate(
                     batch_size, types.CPU, device_id, num_threads, prefetch_queue_depth, tensor_dtype, enable_checkpointing)
             else:
-                self._handle = b.rocalCreate(
+                handle = b.rocalCreate(
                     batch_size, types.GPU, device_id, num_threads, prefetch_queue_depth, tensor_dtype, enable_checkpointing)
 
-        if (b.getStatus(self._handle) == types.OK):
+        if (b.getStatus(handle) == types.OK):
             print("Pipeline has been created succesfully")
         else:
             raise Exception("Failed creating the pipeline")
-        _live_pipelines.add(self)
+        self._release_state = _ReleaseState(handle)
+        with _live_releases_lock:
+            _live_releases.add(self._release_state)
 
         self._check_ops = ["CropMirrorNormalize"]
         self._check_crop_ops = ["Resize"]
@@ -344,33 +379,10 @@ class Pipeline(object):
         self.rocal_release()
 
     def rocal_release(self):
-        # rocalRelease() deletes the context, so a second call on the same handle is a double free.
-        # Iterators and Pipeline.__del__ may release the pipeline after the user or the exit hook
-        # has, and that can be late enough in interpreter teardown that this module's globals are
-        # None: the already-released path must not touch any of them.
-        if self._released:
+        state = self._release_state
+        if state is None:
             return None
-        lock = self._release_lock
-        if lock is not None:
-            with lock:
-                handle = self._handle
-                if handle is None:
-                    return None
-                self._handle = None
-                try:
-                    return b.rocalRelease(handle)
-                finally:
-                    self._released = True
-                    _live_pipelines.discard(self)
-        handle = self._handle
-        if handle is None:
-            return None
-        self._handle = None
-        try:
-            return b.rocalRelease(handle)
-        finally:
-            self._released = True
-            _live_pipelines.discard(self)
+        return state.release()
 
     def rocal_reset_loaders(self):
         return b.rocalResetLoaders(self._handle)
