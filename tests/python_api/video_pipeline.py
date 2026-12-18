@@ -92,7 +92,8 @@ class ROCALVideoIterator(object):
         return self
 
     def __del__(self):
-        self.loader.rocal_release()
+        # wait=False: a finalizer must not block on an in-progress release (see Pipeline.rocal_release).
+        self.loader.rocal_release(wait=False)
 
 
 def draw_frames(img, batch_idx, iter_idx, layout):

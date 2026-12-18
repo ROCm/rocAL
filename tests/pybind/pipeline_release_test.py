@@ -283,6 +283,55 @@ run_scenario(
     """,
 )
 
+run_scenario(
+    "same-thread custom finalizer re-entering with wait=True does not self-deadlock",
+    """\
+    # A custom finalizer using the default wait=True can be run by GC on the same thread that is
+    # mid native teardown. It must return immediately instead of waiting on a completion event
+    # that only this (now-blocked) thread can set, or it deadlocks against itself.
+    pipe = make_pipeline()
+    reentered = []
+
+    class _Finalizer(object):
+        def __init__(self, p):
+            self.p = p
+        def __del__(self):
+            reentered.append(True)
+            self.p.rocal_release()  # default wait=True, same thread, mid-teardown
+
+    def _gc_then_release(handle):
+        gc.collect()  # finalizes _Finalizer on THIS thread -> rocal_release(wait=True) re-enters
+        return _counting_release(handle)
+
+    f = _Finalizer(pipe)
+    f._self = f  # reference cycle so only gc.collect() collects it
+    del f
+
+    pl.b.rocalRelease = _gc_then_release
+    pipe.rocal_release()  # must return without self-deadlocking
+    assert reentered, "custom finalizer did not re-enter during teardown"
+    assert pipe._release_state.released, "release did not complete"
+    """,
+)
+
+run_scenario(
+    "operations after release raise instead of segfaulting on a null context",
+    """\
+    # After release the handle is None; pybind11 casts None to a null RocalContext (void*), so an
+    # operational native call would dereference null and crash. Each op must raise instead.
+    pipe = make_pipeline()
+    pipe.rocal_release()
+    raised = 0
+    for op in (pipe.rocal_run, pipe.is_empty, pipe.get_remaining_images,
+               pipe.get_output_tensors, pipe.rocal_reset_loaders):
+        try:
+            op()
+        except RuntimeError:
+            raised += 1
+    assert raised == 5, f"expected all 5 post-release ops to raise, got {raised}"
+    """,
+)
+
 if failures:
     print(f'\n{len(failures)} check(s) failed.')
     sys.exit(1)
