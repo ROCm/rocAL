@@ -387,7 +387,7 @@ PYBIND11_MODULE(rocal_pybind, m) {
         }
         return status;
     }, py::return_value_policy::reference);
-    m.def("rocalRelease", &rocalRelease, py::return_value_policy::reference);
+    m.def("rocalRelease", &rocalRelease, py::return_value_policy::reference, py::call_guard<py::gil_scoped_release>());
     m.def("rocalSerialize", [](RocalContext context) {
         size_t size;
         RocalStatus status = rocalSerialize(context, &size);

@@ -164,7 +164,7 @@ class ROCALGenericIterator(object):
         return self.iterator_length
 
     def __del__(self):
-        b.rocalRelease(self.loader._handle)
+        self.loader.rocal_release(wait=False)
 
 
 class ROCALClassificationIterator(ROCALGenericIterator):
@@ -268,7 +268,7 @@ class ROCALNumpyIterator(object):
         return self.len // self.batch_size
 
     def __del__(self):
-        b.rocalRelease(self.loader._handle)
+        self.loader.rocal_release(wait=False)
 
 def draw_patches(img, idx):
     # image is expected as an array

@@ -240,7 +240,7 @@ class ROCALGenericIterator(object):
         return self.iterator_length // self.batch_size
 
     def __del__(self):
-        b.rocalRelease(self.loader._handle)
+        self.loader.rocal_release(wait=False)
 
 
 class ROCALClassificationIterator(ROCALGenericIterator):
@@ -399,7 +399,7 @@ class ROCALAudioIterator(object):
         return self.iterator_length
 
     def __del__(self):
-        b.rocalRelease(self.loader._handle)
+        self.loader.rocal_release(wait=False)
 
 
 class ROCALNumpyIterator(object):
@@ -461,7 +461,7 @@ class ROCALNumpyIterator(object):
         return self.len
 
     def __del__(self):
-        b.rocalRelease(self.loader._handle)
+        self.loader.rocal_release(wait=False)
 
 def draw_patches(img, idx, bboxes):
     """!Writes images to disk as a PNG file.
