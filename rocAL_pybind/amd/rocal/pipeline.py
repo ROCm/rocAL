@@ -90,6 +90,7 @@ class Pipeline(object):
           cpu_threads (default 1)
     This returns a context'''
     _handle = None
+    _release_lock = None
 
     def __init__(self, batch_size=-1, num_threads=0, device_id=0, seed=1,
                  exec_pipelined=True, prefetch_queue_depth=2,
@@ -97,6 +98,7 @@ class Pipeline(object):
                  rocal_cpu=False, max_streams=-1, default_cuda_stream_priority=0, tensor_layout=types.NCHW, 
                  reverse_channels=False, mean=None, std=None, tensor_dtype=types.FLOAT, output_memory_type=None,
                  deserialized_pipeline_handle=None, enable_checkpointing=False): 
+        self._release_lock = threading.Lock()
         
         if deserialized_pipeline_handle is not None:
             self._handle = deserialized_pipeline_handle
@@ -347,10 +349,18 @@ class Pipeline(object):
         # None: the already-released path must not touch any of them.
         if self._handle is None:
             return None
-        status = b.rocalRelease(self._handle)
-        self._handle = None
+        lock = self._release_lock
+        if lock is not None:
+            with lock:
+                handle = self._handle
+                if handle is None:
+                    return None
+                self._handle = None
+        else:
+            handle = self._handle
+            self._handle = None
         _live_pipelines.discard(self)
-        return status
+        return b.rocalRelease(handle)
 
     def rocal_reset_loaders(self):
         return b.rocalResetLoaders(self._handle)
