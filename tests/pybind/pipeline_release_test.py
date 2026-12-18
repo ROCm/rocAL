@@ -79,13 +79,18 @@ def run_scenario(name, body):
             return it
     """) + "\n" + textwrap.dedent(body)
 
-    proc = subprocess.run(
-        [sys.executable, "-B", "-c", script],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        env=os.environ.copy(),
-    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-B", "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=os.environ.copy(),
+        )
+    except subprocess.TimeoutExpired:
+        check(False, f"{name} exits 0 with exactly one native release",
+              "  timed out (likely a teardown deadlock)")
+        return
     releases = sum(1 for line in proc.stdout.splitlines() if line.startswith("NATIVE_RELEASE "))
     ok = (proc.returncode == 0 and releases == 1 and "Traceback" not in proc.stderr)
     detail = f"  rc={proc.returncode} releases={releases}\n  stdout={proc.stdout!r}\n  stderr={proc.stderr!r}"
@@ -181,36 +186,59 @@ run_scenario(
 )
 
 run_scenario(
-    "cyclic GC finalizing pipeline on daemon thread still blocks atexit",
+    "rocalRelease triggering cyclic GC re-enters release without deadlock",
     """\
-    entered = threading.Event()
-    finished = threading.Event()
+    # A rocalRelease that triggers cyclic GC can finalize another iterator referencing the same
+    # pipeline on this thread, re-entering release() while its lock is held. A non-reentrant lock
+    # would deadlock; the handle is cleared before the native call, so re-entry is a no-op.
+    pipe = make_pipeline()
+    it = make_iterator(pipe)
+    it._self_ref = it  # reference cycle so only gc.collect() collects it
+    del it
 
-    def _slow_release(handle):
-        entered.set()
-        time.sleep(0.1)
-        status = _counting_release(handle)
-        finished.set()
-        return status
+    def _gc_then_release(handle):
+        gc.collect()  # finalizes the cyclic iterator -> loader.rocal_release() re-enters release()
+        return _counting_release(handle)
 
-    pl.b.rocalRelease = _slow_release
+    pl.b.rocalRelease = _gc_then_release
+    pipe.rocal_release()  # must return without deadlocking
+    assert pipe._release_state.released, "release did not complete"
+    """,
+)
 
-    def _gc_worker():
-        pipe = make_pipeline()
-        pipe._self_ref = pipe  # reference cycle so only cyclic GC collects it
-        del pipe
-        gc.collect()
+run_scenario(
+    "bare pipeline collected mid-program keeps borrowed output tensors valid",
+    """\
+    # Pipeline has no __del__: a bare pipeline collected by GC must NOT release eagerly, or output
+    # tensors borrowed from it (e.g. a helper returning get_output_tensors()[0]) become dangling.
+    # The atexit hook releases it exactly once at process end.
+    tmpdir = tempfile.mkdtemp(prefix="rocal_release_test_")
+    try:
+        cls_dir = os.path.join(tmpdir, "c0")
+        os.makedirs(cls_dir)
+        for i in range(8):
+            with open(os.path.join(cls_dir, f"{i:02d}.jpg"), "wb") as f:
+                f.write(_TINY_JPEG)
 
-    t = threading.Thread(target=_gc_worker, daemon=True)
-    t.start()
-    assert entered.wait(timeout=5.0), "cyclic GC finalizer did not start"
+        def borrow_tensor():
+            pipe = Pipeline(batch_size=2, num_threads=2, device_id=0, rocal_cpu=True)
+            with pipe:
+                jpegs, _ = fn.readers.file(file_root=tmpdir)
+                decoded = fn.decoders.image(jpegs, file_root=tmpdir, output_type=types.RGB)
+                out = fn.resize(decoded, resize_width=16, resize_height=16)
+                pipe.set_outputs(out)
+            pipe.build()
+            assert pipe.rocal_run() == 0
+            return pipe.get_output_tensors()[0]  # pipe local goes out of scope on return
 
-    # Even though the Pipeline object is being finalized by cyclic GC, its _ReleaseState
-    # must stay in _live_releases so atexit waits for native teardown to finish.
-    pl._release_live_pipelines()
-    assert finished.is_set(), "atexit returned before cyclic GC teardown finished"
-    assert len(pl._live_releases) == 0, f"leaked release states: {pl._live_releases}"
-    t.join(timeout=5.0)
+        tensor = borrow_tensor()
+        gc.collect()  # pipe is now unreferenced; without eager __del__ its tensors stay valid
+        assert _release_count == 0, f"pipeline released while a tensor was still borrowed ({_release_count})"
+        buf = np.empty(tensor.dimensions(), dtype=np.float32)
+        tensor.copy_data(buf)  # would read freed memory if the pipeline had been released
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    # atexit releases the still-tracked pipeline exactly once.
     """,
 )
 

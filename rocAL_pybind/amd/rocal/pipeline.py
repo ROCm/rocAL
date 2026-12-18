@@ -47,7 +47,11 @@ class _ReleaseState(object):
 
     def __init__(self, handle):
         self.handle = handle
-        self.lock = threading.Lock()
+        # Re-entrant: a rocalRelease that triggers cyclic GC can finalize another iterator or
+        # pipeline on this same thread, whose release() re-enters here while the native call holds
+        # this lock. handle is cleared before the native call, so the re-entrant call returns at the
+        # None check instead of deadlocking, while competing threads still block on teardown.
+        self.lock = threading.RLock()
         self.released = False
 
     def release(self):
@@ -374,9 +378,6 @@ class Pipeline(object):
 
     def get_remaining_images(self):
         return b.getRemainingImages(self._handle)
-
-    def __del__(self):
-        self.rocal_release()
 
     def rocal_release(self):
         state = self._release_state
