@@ -91,6 +91,7 @@ class Pipeline(object):
     This returns a context'''
     _handle = None
     _release_lock = None
+    _released = False
 
     def __init__(self, batch_size=-1, num_threads=0, device_id=0, seed=1,
                  exec_pipelined=True, prefetch_queue_depth=2,
@@ -347,7 +348,7 @@ class Pipeline(object):
         # Iterators and Pipeline.__del__ may release the pipeline after the user or the exit hook
         # has, and that can be late enough in interpreter teardown that this module's globals are
         # None: the already-released path must not touch any of them.
-        if self._handle is None:
+        if self._released:
             return None
         lock = self._release_lock
         if lock is not None:
@@ -355,16 +356,20 @@ class Pipeline(object):
                 handle = self._handle
                 if handle is None:
                     return None
+                self._handle = None
                 try:
                     return b.rocalRelease(handle)
                 finally:
-                    self._handle = None
+                    self._released = True
                     _live_pipelines.discard(self)
         handle = self._handle
+        if handle is None:
+            return None
+        self._handle = None
         try:
             return b.rocalRelease(handle)
         finally:
-            self._handle = None
+            self._released = True
             _live_pipelines.discard(self)
 
     def rocal_reset_loaders(self):
