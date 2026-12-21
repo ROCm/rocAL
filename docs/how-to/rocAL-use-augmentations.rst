@@ -41,7 +41,7 @@ In the following example, ``fn.brightness`` increases the brightness of the deco
 In this example and the examples that follow, ``seed`` is the random seed for the pipeline and ``image_dir`` is the path to the folder that contains the images. 
 The sample images that ship with ROCm are in ``$ROCM_PATH/share/rocal/test/data/images/AMD-tinyDataSet/``. 
 
-The ``brightness`` argument is a multiplier. A value of 0 gives a black image, 1 leaves the image unchanged, and 2 doubles the brightness.
+The ``brightness`` argument is a multiplier. When ``brightness_shift=0.0``, a multiplier of 0 gives a black image, 1 leaves the image unchanged, and 2 doubles the brightness. If you omit ``brightness`` or ``brightness_shift``, rocAL chooses a random value for the omitted parameter (for example, ``brightness_shift`` defaults to a random value in [0, 25]).
 
 To see the arguments that an augmentation accepts and their default values, see the :doc:`augmentations Python API reference <../doxygen/html/fn_8py>`.
 
@@ -83,8 +83,7 @@ A graph definition function that returns a tuple creates a pipeline with one out
     image_fog = fn.fog(resized_image)
     return resized_image, image_bright, image_contrast, image_fog
 
-In this example, ``fn.brightness``, ``fn.contrast``, and ``fn.fog`` don't set a value for their main parameter, so each of them uses a random value for each image. 
-The outputs change from run to run. For more about default random values, see :ref:`default-random-values`.
+In this example, ``fn.brightness`` and ``fn.contrast`` omit their main parameters, so they use a random value for each image and their outputs change from run to run. ``fn.fog`` instead uses its fixed defaults (``intensity_factor=0.5`` and ``gray_factor=0.5``), so its output is deterministic. For more about default random values, see :ref:`default-random-values`.
 
 If you create the pipeline with the ``Pipeline()`` constructor instead of the ``@pipeline_def`` decorator, call ``pipe.set_outputs()`` with the outputs inside a ``with pipe:`` block. 
 For an example, see the `augmentation examples notebook <https://github.com/ROCm/rocAL/blob/develop/docs/examples/notebooks/augmentation_examples.ipynb>`_.
@@ -141,9 +140,10 @@ For more information, see the :doc:`rocAL augmentations reference <../reference/
 Default random values
 ---------------------
 
-If you don't set a parameter, rocAL uses a random value for each image, taken from a range built into the augmentation. 
-For example, ``fn.brightness(resized_image)`` applies a random brightness multiplier between 0.1 and 1.95. 
-Set the parameter explicitly if you want the same value for every image, or a range of your own.
+For parameters that have no default value (``None``), omitting the parameter tells rocAL to use a random value for each image, taken from a range built into the augmentation. 
+For example, ``fn.brightness(resized_image)`` applies a random brightness multiplier between 0.1 and 1.95 (and a random ``brightness_shift`` between 0 and 25), and ``fn.contrast(resized_image)`` applies a random contrast factor. 
+Parameters with a numeric default use that fixed value instead (for example, ``fn.fog`` defaults to ``intensity_factor=0.5`` and ``gray_factor=0.5``, and ``fn.saturation`` defaults to ``1.0``). 
+Set a parameter explicitly if you want the same value for every image, or pass a random generator if you want a range of your own.
 
 Set the layout and data type of the output
 ==========================================
@@ -187,7 +187,7 @@ Choose the CPU or GPU backend
 
 The backend that an augmentation runs on is set when the pipeline is created. Set ``rocal_cpu=True`` to use the CPU backend, or ``rocal_cpu=False`` (the default) to use the GPU backend. 
 
-The ``device`` argument on an augmentation is unused. On a decoder, ``device`` selects the decoder: ``device="gpu"`` uses rocJPEG instead of TurboJPEG. A GPU decoder can feed CPU augmentations. The example pipelines in this topic pass ``device=device`` to the decoder for that reason. 
+The ``device`` argument on an augmentation is unused. On a decoder, ``device`` selects the decoder: ``device="gpu"`` uses rocJPEG instead of TurboJPEG. Decoder selection and the pipeline backend are separate settings, but using rocJPEG (``device="gpu"``) requires ``rocal_cpu=False`` so that the loader allocates device-accessible buffers.
 
 Some augmentations are only available on one backend. For example, ``fn.color_jitter`` is supported on the CPU backend only, and ``fn.python_function`` runs on the host only and must be enabled when you build rocAL. 
 The :doc:`rocAL augmentations reference <../reference/rocAL-augmentations>` notes these restrictions.

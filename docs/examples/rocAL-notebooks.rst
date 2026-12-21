@@ -112,7 +112,7 @@ classification_training_flowerdataset
 This notebook shows an image classification training workflow with PyTorch, using a small flower dataset. 
 It defines rocAL pipelines for training and validation, trains a model, saves checkpoints, and tests the model with a batch of images from the test set.
 
-* **Training pipeline:** ``fn.readers.file`` reads the images. ``fn.decoders.image_random_crop`` decodes and randomly crops them. ``fn.resize`` resizes them to 224 x 224 using triangular interpolation, and ``fn.crop_mirror_normalize`` normalizes them and randomly flips them using ``fn.random.coin_flip``. The pipeline returns (image, label) pairs.
+* **Training pipeline:** ``fn.readers.file`` reads the images. ``fn.decoders.image_random_crop`` decodes and randomly crops them. ``fn.resize`` resizes them to 224 x 224 using triangular interpolation, ``fn.crop_mirror_normalize`` normalizes them and randomly flips them using ``fn.random.coin_flip``, and ``fn.one_hot`` encodes the labels. The pipeline returns (image, label) pairs.
 * **Validation pipeline:** The validation pipeline is the same as the training pipeline, but without the random shuffle and the random flip.
 * **Training:** The notebook trains a pretrained ResNet-18 model from ``torchvision``. It uses the cross-entropy loss function and the SGD optimizer with momentum, which is wrapped by an implementation of the Lookahead optimizer. It saves a checkpoint each time the validation accuracy improves. 
 * **Iterator:** ``ROCALClassificationIterator``, from ``amd.rocal.plugin.pytorch``.
@@ -126,7 +126,7 @@ decoder_examples
 ================
 
 This notebook shows the image decoders running on the CPU backend and on the GPU backend. It shows that the decoders offer the same functionality on both backends. 
-Each example takes a ``device`` parameter, so you can change the backend by changing one parameter.
+Switching between CPU and GPU decoding sets both the decoder's ``device`` argument (``"cpu"`` or ``"gpu"``) and the pipeline's ``rocal_cpu`` flag (``True`` or ``False``), because rocJPEG requires ``rocal_cpu=False``.
 
 * **Operators:** ``fn.decoders.image`` decodes JPEG images. ``fn.decoders.image_slice`` decodes JPEG images and slices them. The notebook resizes the output with ``fn.resize``.
 * **GPU decoding:** On the GPU backend, ``fn.decoders.image`` uses rocJPEG to run the JPEG decoding on the built-in hardware decoder of the GPU, if the GPU supports it.

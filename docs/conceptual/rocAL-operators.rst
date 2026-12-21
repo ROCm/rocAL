@@ -53,7 +53,7 @@ To learn how to add augmentations to a pipeline, see :doc:`Using augmentations i
     - Change the size, position, orientation, or shape of an image, or select a region of it.
     - Crop, Crop Mirror Normalization, Crop and Patch, Crop Resize, Fisheye Lens, Flip (horizontal, vertical, and depth), Lens Correction, Random Crop, Resize, Resize Crop Mirror, Rotation, Warp Affine, Warp Perspective
   * - Volumetric and tensor
-    - Operate on multidimensional tensors, such as flipping along the depth dimension or slicing and cropping a region of a 3D volume.
+    - Operate on multidimensional tensors, such as slicing and cropping a region of a 3D volume.
     - Slice, ROI Random Crop, Random Object Bounding Box
   * - Audio
     - Prepare audio signals for training and inference.

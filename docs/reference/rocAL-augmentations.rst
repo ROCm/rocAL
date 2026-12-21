@@ -21,8 +21,8 @@ Augmentations are called through ``amd.rocal.fn``:
   import amd.rocal.fn as fn
 
 Unless noted otherwise, the augmentations take the output of a decoder or of another augmentation as their first argument and return the augmented data. 
-Most image augmentations also accept ``output_layout`` and ``output_dtype`` arguments that set the layout and data type of the output tensor. 
-The tensor, audio, and math operators use ``output_datatype`` instead. Passing the wrong name fails with an unexpected keyword error.
+Most operators also accept ``output_layout`` and ``output_dtype`` arguments that set the layout and data type of the output tensor. 
+Seven operators use ``output_datatype`` instead: ``fn.log``, ``fn.log1p``, ``fn.mel_filter_bank``, ``fn.normalize``, ``fn.resample``, ``fn.tensor_add_tensor_float``, and ``fn.tensor_mul_scalar_float``. ``fn.slice`` uses ``rocal_tensor_output_type``. Passing the wrong name fails with an unexpected keyword error.
 
 Some augmentations take more than one input. Unless the description says otherwise, pass a single input.
 
@@ -45,7 +45,7 @@ Color augmentations change the color, brightness, contrast, or tone of an image 
   * - ``fn.blend``
     - Blends two images using a ratio: ``output = input1 * ratio + input2 * (1 - ratio)``.
   * - ``fn.brightness``
-    - Adjusts the brightness of an image using a brightness multiplier and a brightness shift. A multiplier of 0 gives a black image, 1 leaves the image unchanged, and 2 doubles the brightness. If you don't set the multiplier, rocAL uses a random value for each image. The ``conditional_execution`` argument controls whether the augmentation runs.
+    - Adjusts the brightness of an image using a brightness multiplier and a brightness shift. When ``brightness_shift=0.0``, a multiplier of 0 gives a black image, 1 leaves the image unchanged, and 2 doubles the brightness. If you don't set the multiplier or the shift, rocAL uses a random value for each omitted parameter (``brightness_shift`` defaults to a random value in [0, 25]). The ``conditional_execution`` argument controls whether the augmentation runs.
   * - ``fn.brightness_fixed``
     - Adjusts the brightness of an image using fixed values for the multiplier and the shift. The ``conditional_execution`` argument controls whether the augmentation runs.
   * - ``fn.color_cast``
@@ -104,6 +104,8 @@ Effects augmentations add visual effects, noise, or degradation to an image. Use
     - Reduces the color channels of an image to ``num_bits`` bits.
   * - ``fn.solarize``
     - Applies a solarize effect to an image. The ``threshold`` value is in the range 0.0 to 1.0.
+  * - ``fn.non_linear_blend``
+    - Blends two images non-linearly, using a standard deviation value for each sample.
   * - ``fn.gaussian_noise``
     - Adds Gaussian noise to an image. The ``conditional_execution`` argument controls whether the augmentation runs.
   * - ``fn.shot_noise``
@@ -161,7 +163,7 @@ Geometry augmentations change the size, position, orientation, or shape of an im
   * - ``fn.ssd_random_crop``
     - Crops an image randomly, for SSD training. The ``p_threshold`` argument sets the threshold used to select bounding boxes during crop generation.
   * - ``fn.random_bbox_crop``
-    - Crops an image randomly, based on the bounding boxes of the objects in the image. Use the ``aspect_ratio``, ``scaling``, and ``crop_shape`` arguments to control the crop windows, and ``all_boxes_above_threshold`` to require that all bounding boxes in a sample overlap with the crop window.
+    - Configures random bounding-box cropping on the loader metadata rather than returning a cropped image tensor. The wrapper ignores its input and returns ``(None, [], [], [])``, so don't chain its return value into another augmentation. Use the ``aspect_ratio``, ``scaling``, and ``crop_shape`` arguments to control the crop windows, and ``all_boxes_above_threshold`` to require that all bounding boxes in a sample overlap with the crop window.
   * - ``fn.crop_mirror_normalize``
     - Crops, normalizes, and flips an image in one operation.
   * - ``fn.crop_and_patch``
@@ -225,7 +227,7 @@ Audio augmentations prepare audio signals for training and inference. Decode the
   * - Augmentation
     - Description
   * - ``fn.preemphasis_filter``
-    - Applies a preemphasis filter to the audio signal: ``Y[t] = X[t] - coeff * X[t-1]``. The value of ``X[t-1]`` at ``t = 0`` is set by the ``border`` argument: ``"zero"``, ``"clamp"``, or ``"reflect"``.
+    - Applies a preemphasis filter to the audio signal: ``Y[t] = X[t] - coeff * X[t-1]``. The value of ``X[t-1]`` at ``t = 0`` is set by the ``border`` argument: ``types.ZERO``, ``types.CLAMP``, or ``types.REFLECT``.
   * - ``fn.spectrogram``
     - Produces a spectrogram from a 1D signal. The input must be a single channel, with a shape of ``(srcLength, 1)`` and the ``float32`` data type.
   * - ``fn.mel_filter_bank``
@@ -295,7 +297,7 @@ Utility operators help to prepare labels, copy data, extend pipelines with your 
   * - ``fn.box_encoder``
     - Encodes bounding boxes against a set of anchors, which are given in ltrb format. The ``criteria`` argument sets the threshold IoU (intersection over union) for matching bounding boxes with anchors.
   * - ``fn.box_iou_matcher``
-    - Matches boxes with anchors using IoU, with a ``high_threshold`` and a ``low_threshold``. Returns the matched boxes and the list of matched indices.
+    - Configures IoU matching between boxes and anchors using ``high_threshold`` and ``low_threshold``. This operator configures metadata matching and returns ``(None, [])``; retrieve the matched indices with ``pipe.get_matched_indices()`` after running a batch.
   * - ``fn.copy``
     - Copies the input tensor to the output tensor.
   * - ``fn.nop``
