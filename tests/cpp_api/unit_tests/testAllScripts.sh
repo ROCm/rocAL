@@ -11,7 +11,9 @@ else
     echo "NOTE: $cwd is not writable; building in $build_dir instead."
 fi
 cd "$build_dir" || exit
-cmake "$cwd"
+# Extended code coverage: ROCAL_INSTALL_PREFIX (optional): build/link unit_tests against a rocAL installed in a local prefix
+# (for example an instrumented coverage build) instead of the system ROCm layout.
+cmake "$cwd" ${ROCAL_INSTALL_PREFIX:+-DCMAKE_INSTALL_PREFIX="$ROCAL_INSTALL_PREFIX"}
 make -j"$(nproc)"
 
 if [[ $ROCAL_DATA_PATH == "" ]]
@@ -32,7 +34,8 @@ caffe_detection_path=${ROCAL_DATA_PATH}/rocal_data/caffe/detection/
 caffe2_classification_path=${ROCAL_DATA_PATH}/rocal_data/caffe2/classification/
 caffe2_detection_path=${ROCAL_DATA_PATH}/rocal_data/caffe2/detection/
 mxnet_path=${ROCAL_DATA_PATH}/rocal_data/mxnet/
-output_path=../rocal_unittest_output_folder_$(date +%Y-%m-%d_%H-%M-%S)/
+# Extended code coverage: ROCAL_UNIT_TESTS_OUTPUT_DIR (optional): where the output folder is created (default: next to build/)
+output_path=${ROCAL_UNIT_TESTS_OUTPUT_DIR:-..}/rocal_unittest_output_folder_$(date +%Y-%m-%d_%H-%M-%S)/
 golden_output_path=${ROCAL_DATA_PATH}/rocal_data/GoldenOutputsTensor/
 webdataset_tar_path=${ROCAL_DATA_PATH}/rocal_data/web_dataset/tar_file/
 numpy_data_path=${ROCAL_DATA_PATH}/rocal_data/numpy/
@@ -324,3 +327,13 @@ pwd
 
 # Run python script to compare rocAL outputs with golden ouptuts
 python3 "$cwd"/pixel_comparison/image_comparison.py "$golden_output_path" "$output_path"
+# Extended code coverage: keep the golden comparison status so it can be made non-fatal below
+comparison_status=$?
+# Extended code coverage: ROCAL_UNIT_TESTS_GOLDEN_NONFATAL=1 (used by the code coverage ctest entries): the goal there is to
+# exercise every augmentation, so golden mismatches / missing goldens are reported above but do not
+# fail the run. A crash of unit_tests itself is still visible in the log.
+if [[ "$ROCAL_UNIT_TESTS_GOLDEN_NONFATAL" == "1" && $comparison_status -ne 0 ]]; then
+    echo "NOTE: golden comparison reported mismatches (non-fatal: ROCAL_UNIT_TESTS_GOLDEN_NONFATAL=1)"
+    comparison_status=0
+fi
+exit $comparison_status

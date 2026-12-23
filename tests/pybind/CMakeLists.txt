@@ -107,3 +107,45 @@ else()
     message("-- NOTE: rocAL pybind requires rocal_pybind project built and installed - NOT FOUND")
   endif()
 endif(Python3_FOUND AND ROCAL_PYBIND_SCRIPTS)
+
+# Extended code coverage (python): extra tests used to raise the code coverage of librocal / rocal_pybind.
+# See .agent/skills/code-coverage/SKILL.md.
+# They need ROCAL_DATA_PATH (MIVisionX-data checkout) and rocal_pybind installed under ROCM_PATH.
+#   * coverage_extended.py: registered whenever ROCAL_DATA_PATH is set.
+#   * the Jenkins-parity python entries (numpy reader, checkpoint): off by default, -DROCAL_COVERAGE_TESTS=ON.
+option(ROCAL_COVERAGE_TESTS "Register the extra rocAL code coverage python tests" OFF)
+if(Python3_FOUND AND ROCAL_PYBIND_SCRIPTS AND DEFINED ENV{ROCAL_DATA_PATH})
+  set(ROCAL_DATA $ENV{ROCAL_DATA_PATH}/rocal_data)
+  set(PYAPI ${CMAKE_CURRENT_SOURCE_DIR}/../python_api)
+  set(COV_PY_DEVICES cpu)
+  if(NOT "${ROCAL_COVERAGE_NO_GPU}")
+    list(APPEND COV_PY_DEVICES gpu)
+  endif()
+
+  # cov_py_test(<name> <script (relative to tests/python_api or absolute)> [args...])
+  function(cov_py_test name script)
+    if(NOT IS_ABSOLUTE ${script})
+      set(script ${PYAPI}/${script})
+    endif()
+    add_test(NAME ${name} COMMAND ${Python3_EXECUTABLE} ${script} ${ARGN}
+             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    set_property(TEST ${name} PROPERTY ENVIRONMENT "PYTHONPATH=${ROCM_PATH}/lib:$ENV{PYTHONPATH}")
+    set_property(TEST ${name} PROPERTY TIMEOUT 600)
+  endfunction()
+
+  foreach(dev ${COV_PY_DEVICES})
+    if(dev STREQUAL "gpu")
+      set(gpu_flag --rocal-gpu)
+    else()
+      set(gpu_flag --no-rocal-gpu)
+    endif()
+    if(ROCAL_COVERAGE_TESTS)
+      cov_py_test(coverage_py_numpy_reader_${dev} numpy_reader.py
+                  --image-dataset-path ${ROCAL_DATA}/numpy/ ${gpu_flag})
+      cov_py_test(coverage_py_checkpoint_${dev} pipeline_checkpoint_example.py
+                  ${dev} ${ROCAL_DATA}/coco/coco_10_img/images/)
+    endif()
+    cov_py_test(coverage_extended_py_${dev} coverage_extended.py ${dev} ${ROCAL_DATA})
+    set_property(TEST coverage_extended_py_${dev} PROPERTY PASS_REGULAR_EXPRESSION "coverage_extended_py: 0 scenarios failed")
+  endforeach()
+endif()
