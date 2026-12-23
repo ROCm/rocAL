@@ -119,6 +119,17 @@ jobs:
           make -j$(nproc)
           make install
           cd ../..
+      # Extended code coverage: the coverage_extended tests (tests/cpp_api/coverage_extended, tests/python_api/coverage_extended.py)
+      # need a MIVisionX-data checkout; they are registered by CMake only when ROCAL_DATA_PATH is set at configure time.
+      # The step is skipped unless the repository variable ROCAL_DATA_REPO (owner/name) and the secret ROCAL_DATA_TOKEN
+      # (read access to that repository) exist, so CI is unchanged without them.
+      - name: Get test data (optional)
+        if: ${{ vars.ROCAL_DATA_REPO != '' }}
+        env:
+          DATA_TOKEN: ${{ secrets.ROCAL_DATA_TOKEN }}
+        run: |
+          git clone --depth 1 "https://x-access-token:${DATA_TOKEN}@github.com/${{ vars.ROCAL_DATA_REPO }}.git" MIVisionX-data
+          echo "ROCAL_DATA_PATH=${GITHUB_WORKSPACE}/MIVisionX-data" >> "${GITHUB_ENV}"
       - name: Install rocAL
         run: |
           mkdir build
