@@ -9,7 +9,7 @@
 
 | Metric (union CPU+HIP) | Baseline (reported) | Now | Target | Status |
 |---|---|---|---|---|
-| Function coverage | 56.7% | **93.64%** raw (6056 of 6467); **94.15%** reachable (6056 of 6432, excluding 35 functions in rocJPEG/rocDecode, hipFile and dead code, see `scripts/unreachable.py`) | 100% | **Not met** (411 functions, see section 4) |
+| Function coverage | 56.7% | **93.64%** raw (6056 of 6467); **94.05%** reachable (6056 of 6439, excluding 28 functions in rocJPEG/rocDecode, hipFile and dead code, see `scripts/unreachable.py`) | 100% | **Not met** (411 functions, see section 4) |
 | Line coverage | 51.5% | **85.27%** (23246 of 27262) | 85%+ | Met |
 
 Function coverage is counted per instantiation and merged across both backends, so it is higher than the plain `llvm-cov` function figure (CPU 86.08%, HIP 81.90%). 100% is **not** claimed. The functions that remain are listed in `reports/UNCOVERED.md` with a reason for each file.

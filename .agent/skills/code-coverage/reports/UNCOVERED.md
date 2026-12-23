@@ -1,6 +1,6 @@
 # rocAL functions with zero hits in the CPU+HIP union
 
-Total: 411. Lines: see coverage-union.md. Not claimed as 100% function coverage.
+Total: 411. Lines: see report/coverage-union.txt. Not claimed as 100% function coverage.
 
 | File | Functions | Reason |
 |---|---|---|

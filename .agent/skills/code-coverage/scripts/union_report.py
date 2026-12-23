@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Union several llvm-cov lcov exports (e.g. CPU + HIP rocAL builds).
+"""Union of several llvm-cov lcov exports (the rocAL CPU and HIP builds) on stdout.
 
-A source line / function counts as covered if it is hit in ANY input. A line
-or function that exists in only one input (e.g. inside `#if ENABLE_HIP`) is
-counted from that input only. Functions are keyed by (file, demangled-ish
-name as written in the lcov FN record).
+rocAL selects the backend at build time, so each backend is a separate binary and a source line or
+function only exists in the build whose `#if ENABLE_HIP` side contains it. A line or function counts as
+covered if it is hit in ANY input; one that exists in a single input is counted from that input only.
+Functions are keyed by (file, name as written in the lcov FN record), i.e. per instantiation.
 
-Writes a markdown summary and, optionally, a text list of functions that have
-zero hits in every input.
+usage: union_report.py --lcov cpu.lcov --lcov hip.lcov [--zero-functions zero-hit-functions.txt] [--top N]
+Prints the totals (and the N files with the most uncovered lines); --zero-functions writes the functions
+that no input hit, one "<file>:<line> <symbol>" per line (input of fn_gaps.py and unreachable.py).
 """
 import argparse
 import collections
@@ -26,7 +27,7 @@ def parse(path):
                 cur = raw[3:]
                 fn_start = {}
             elif raw.startswith("FN:"):
-                start, name = raw[3:].split(",", 1)[0], raw[3:].split(",", 1)[1]
+                start, name = raw[3:].split(",", 1)
                 fn_start[name] = int(start)
                 funcs[cur].setdefault(name, [int(start), 0])
             elif raw.startswith("FNDA:"):
@@ -39,52 +40,45 @@ def parse(path):
     return lines, funcs
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--lcov", action="append", required=True)
-    ap.add_argument("--out", required=True)
-    ap.add_argument("--zero-functions")
-    ap.add_argument("--strip-prefix", default="")
-    args = ap.parse_args()
-
+def union(paths):
+    """Return (lines, funcs): file -> {line: max hits} and file -> {name: [start, summed hits]}."""
     ulines = collections.defaultdict(dict)
     ufuncs = collections.defaultdict(dict)
-    for p in args.lcov:
-        l, fn = parse(p)
-        for f, d in l.items():
+    for p in paths:
+        lines, funcs = parse(p)
+        for f, d in lines.items():
             for ln, h in d.items():
-                ulines[f][ln] = max(ulines[f].get(ln, 0), h) if ln in ulines[f] else h
-                if ln in ulines[f] and h > ulines[f][ln]:
-                    ulines[f][ln] = h
-        for f, d in fn.items():
+                ulines[f][ln] = max(ulines[f].get(ln, 0), h)
+        for f, d in funcs.items():
             for name, (start, h) in d.items():
                 if name in ufuncs[f]:
                     ufuncs[f][name][1] += h
                 else:
                     ufuncs[f][name] = [start, h]
+    return ulines, ufuncs
 
+
+def totals(ulines, ufuncs):
     tl = sum(len(d) for d in ulines.values())
     cl = sum(1 for d in ulines.values() for h in d.values() if h > 0)
     tf = sum(len(d) for d in ufuncs.values())
     cf = sum(1 for d in ufuncs.values() for v in d.values() if v[1] > 0)
+    return cl, tl, cf, tf
 
-    rows = []
-    for f in sorted(set(ulines) | set(ufuncs)):
-        a = len(ulines[f]); b = sum(1 for h in ulines[f].values() if h > 0)
-        c = len(ufuncs[f]); d = sum(1 for v in ufuncs[f].values() if v[1] > 0)
-        rows.append((f, b, a, d, c))
 
-    with open(args.out, "w") as o:
-        o.write("## rocAL Code Coverage Report (union of %s)\n\n" % ", ".join(args.lcov))
-        o.write("| Metric | Covered | Total | % |\n|---|---|---|---|\n")
-        o.write("| Lines | %d | %d | %.2f |\n" % (cl, tl, 100.0 * cl / max(tl, 1)))
-        o.write("| Functions | %d | %d | %.2f |\n\n" % (cf, tf, 100.0 * cf / max(tf, 1)))
-        o.write("| File | Lines | % | Functions | % |\n|---|---|---|---|---|\n")
-        for f, b, a, d, c in sorted(rows, key=lambda r: r[2] - r[1], reverse=True):
-            name = f.replace(args.strip_prefix, "") if args.strip_prefix else f
-            o.write("| %s | %d/%d | %.1f | %d/%d | %.1f |\n" % (
-                name, b, a, 100.0 * b / max(a, 1), d, c, 100.0 * d / max(c, 1)))
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--lcov", action="append", required=True)
+    ap.add_argument("--zero-functions")
+    ap.add_argument("--top", type=int, default=0, help="also list the N files with the most uncovered lines")
+    args = ap.parse_args()
 
+    ulines, ufuncs = union(args.lcov)
+    cl, tl, cf, tf = totals(ulines, ufuncs)
+    if args.top:
+        rows = sorted(((sum(1 for h in d.values() if h == 0), f) for f, d in ulines.items()), reverse=True)
+        for miss, f in rows[:args.top]:
+            print("%6d uncovered lines  %s" % (miss, f))
     if args.zero_functions:
         with open(args.zero_functions, "w") as z:
             for f in sorted(ufuncs):

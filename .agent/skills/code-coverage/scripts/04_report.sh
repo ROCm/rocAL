@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Step 4: merge the profiles of one backend, write the llvm-cov reports, and (when both backends have a
-# report) the CPU+HIP union plus the zero-hit function list and the reachable-vs-raw numbers.
+# Step 4: merge the profiles of one backend and run llvm-cov on them; when both backends have an lcov
+# export, also print the CPU+HIP union and the raw-vs-reachable function numbers.
 #   04_report.sh <cpu|hip>
-# Output (git-ignored): <skill>/report/coverage-<backend>.{md,lcov,profdata}, coverage-union.md,
-#                       zero-hit-functions.txt, reachable.md
+# Output (git-ignored): <skill>/report/coverage-<backend>.{txt,lcov,profdata} (llvm-cov report as text),
+#                       coverage-union.txt, zero-hit-functions.txt
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh" "${1:-}"
 
@@ -28,20 +28,17 @@ PROF=(-instr-profile="${WORK}/coverage-${backend_lc}.profdata" -ignore-filename-
 
 "${LLVM_COV}" report "${COV_OBJECTS[@]}" "${PROF[@]}" | tee "${WORK}/coverage_report-${backend_lc}.txt"
 [ "${PIPESTATUS[0]}" -eq 0 ] || cov_fail "llvm-cov report failed"
-"${LLVM_COV}" export "${COV_OBJECTS[@]}" "${PROF[@]}" -format=text > "${WORK}/coverage-${backend_lc}.json" || cov_fail "llvm-cov export (json) failed"
 "${LLVM_COV}" export "${COV_OBJECTS[@]}" "${PROF[@]}" -format=lcov > "${WORK}/coverage-${backend_lc}.lcov" || cov_fail "llvm-cov export (lcov) failed"
 [ "${rc}" -eq 0 ] || exit "${rc}"
-
-python3 "${SCRIPTS}/generate_report.py" --json "${WORK}/coverage-${backend_lc}.json" \
-  --title "rocAL Code Coverage Report (${BACKEND})" --strip-prefix "rocAL/" \
-  --out "${REPORT_DIR}/coverage-${backend_lc}.md" || cov_fail "summary generation failed"
+cp "${WORK}/coverage_report-${backend_lc}.txt" "${REPORT_DIR}/coverage-${backend_lc}.txt"
 cp "${WORK}/coverage-${backend_lc}.profdata" "${WORK}/coverage-${backend_lc}.lcov" "${REPORT_DIR}/"
 
 if [ -f "${REPORT_DIR}/coverage-cpu.lcov" ] && [ -f "${REPORT_DIR}/coverage-hip.lcov" ]; then
-  python3 "${SCRIPTS}/union_report.py" --lcov "${REPORT_DIR}/coverage-cpu.lcov" --lcov "${REPORT_DIR}/coverage-hip.lcov" \
-    --out "${REPORT_DIR}/coverage-union.md" --zero-functions "${REPORT_DIR}/zero-hit-functions.txt" || cov_fail "union report failed"
-  python3 "${SCRIPTS}/unreachable.py" --zero-functions "${REPORT_DIR}/zero-hit-functions.txt" \
-    --union "${REPORT_DIR}/coverage-union.md" --out "${REPORT_DIR}/reachable.md" || cov_fail "reachable report failed"
+  LCOVS=(--lcov "${REPORT_DIR}/coverage-cpu.lcov" --lcov "${REPORT_DIR}/coverage-hip.lcov")
+  { python3 "${SCRIPTS}/union_report.py" "${LCOVS[@]}" --zero-functions "${REPORT_DIR}/zero-hit-functions.txt" --top 15 \
+      && python3 "${SCRIPTS}/unreachable.py" "${LCOVS[@]}" --zero-functions "${REPORT_DIR}/zero-hit-functions.txt"; } \
+    | tee "${REPORT_DIR}/coverage-union.txt"
+  [ "${PIPESTATUS[0]}" -eq 0 ] || cov_fail "union / reachable computation failed"
 fi
 echo "Reports under ${REPORT_DIR} (work dir ${WORK})"
 exit "${rc}"

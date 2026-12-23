@@ -20,10 +20,10 @@ the coverage work; everything lives under `tests/` and this skill.
 | 2 | `scripts/02_run_ctest.sh <backend>` | existing ctest suites in `tests/cpp_api` (incl. the Jenkins-parity entries) and `tests/pybind` |
 | 3 | `scripts/03_run_coverage_extended.sh <backend>` | `tests/cpp_api/coverage_extended` sections and `tests/python_api/coverage_extended_py.py` |
 | 3b | `scripts/03b_run_python.sh <backend>` | `tests/python_api/unit_tests.sh` matrix (slow, optional) |
-| 4 | `scripts/04_report.sh <backend>` | merge profiles, `llvm-cov` report, CPU+HIP union, zero-hit functions, reachable-vs-raw |
+| 4 | `scripts/04_report.sh <backend>` | merge profiles, `llvm-cov report` (text) and lcov export, CPU+HIP union, zero-hit functions, reachable-vs-raw (all printed, no generated documents) |
 
 `scripts/run_all.sh [cpu|hip|both]` runs the steps in order (set `RUN_PYTHON_API=1` for step 3b).
-Analysis helpers: `scripts/unreachable.py` (raw vs reachable function coverage), `scripts/fn_gaps.py`
+Analysis helpers (print to stdout): `scripts/union_report.py` (CPU+HIP union), `scripts/unreachable.py` (raw vs reachable function coverage), `scripts/fn_gaps.py`
 (zero-hit functions per file, demangled; `--file SUBSTR`, `--top N`).
 
 ## coverage_extended
