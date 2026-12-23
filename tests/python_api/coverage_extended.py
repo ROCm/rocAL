@@ -22,7 +22,7 @@
 (de)serialisation. Needs no torch; each scenario prints OK or FAILED and the script exits non-zero
 if any scenario failed.
 
-usage: coverage_extended_py.py <cpu|gpu> <rocal_data root>
+usage: coverage_extended.py <cpu|gpu> <rocal_data root>
 """
 
 import ctypes

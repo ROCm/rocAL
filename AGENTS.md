@@ -16,7 +16,7 @@ rocAL/
 ├── tests/                         # Test suites
 │   ├── cpp_api/                   # C++ ctest programs
 │   │   └── coverage_extended/     # Extended code-coverage test program (sections)
-│   ├── python_api/                # Python API tests (incl. coverage_extended_py.py)
+│   ├── python_api/                # Python API tests (incl. coverage_extended.py)
 │   ├── pybind/                    # ctest registration for the Python tests
 │   └── testScripts/               # Shell-driven test scripts
 ├── cmake/  utils.cmake            # CMake Find modules and helpers
@@ -69,7 +69,7 @@ CI (`.github/workflows/conformance-hip.yml`) builds with `cmake ..` and runs `ct
 
 The `code-coverage` skill (`.agent/skills/code-coverage/SKILL.md`) builds with `-DCMAKE_BUILD_TYPE=Debug -DROCAL_COVERAGE_TESTS=ON` and the LLVM flags `-fprofile-instr-generate -fcoverage-mapping` passed through `CMAKE_CXX_FLAGS` (host-side only for HIP), runs the ctest suites and
 `tests/cpp_api/coverage_extended` on the CPU and HIP backends, and reports CPU, HIP and union coverage with `llvm-cov`.
-New coverage tests go in `tests/cpp_api/coverage_extended` (C++ sections) or `tests/python_api/coverage_extended_py.py`,
+New coverage tests go in `tests/cpp_api/coverage_extended` (C++ sections) or `tests/python_api/coverage_extended.py`,
 are registered with ctest, and must not change library source.
 Skills live under `.agent/skills/`; tools that do not discover that directory should read the `SKILL.md` directly.
 

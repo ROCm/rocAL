@@ -17,7 +17,7 @@ Measured on branch `qa/coverage-scripts` (commit `7936bd8a`, the skill and `test
 10.1.0 tarball, AMD Radeon RX 9070 XT (`gfx1201`, HIP device 0 and 1 are both used), objects = `librocal.so`, the video plugin and
 `rocal_pybind` (test sources excluded). Produced by one fresh run of `scripts/run_all.sh both` in a new work directory (2026-12-23).
 
-| Report (`report/`) | What ran | Lines | Functions | Regions | Branches |
+| Report (`$COV_OUT/report/`) | What ran | Lines | Functions | Regions | Branches |
 |---|---|---|---|---|---|
 | `coverage-cpu.txt` | ctest + coverage_extended + python, CPU build | 85.78% (23,069 / 26,894) | 86.08% (2,091 / 2,429) | 78.20% | 66.82% |
 | `coverage-hip.txt` | same, HIP build | 85.73% (24,264 / 28,304) | 85.88% (2,135 / 2,486) | 77.63% | 66.14% |
@@ -25,7 +25,7 @@ Measured on branch `qa/coverage-scripts` (commit `7936bd8a`, the skill and `test
 
 Reachable function coverage (`unreachable.py`, excludes rocJPEG/rocDecode, hipFile and dead code): **94.05%** (6,056 / 6,439).
 The union function figure counts every instantiation once across both backends, so it is higher than either per-backend `llvm-cov` number.
-**100% functions is not reachable without library changes** (see Known limits and `reports/UNCOVERED.md`: 411 zero-hit functions).
+**100% functions is not reachable without library changes** (see Known limits; 411 zero-hit functions, listed in `$COV_OUT/report/zero-hit-functions.txt`).
 
 Expected test results behind those numbers:
 
@@ -54,7 +54,7 @@ Pinned inputs: rocAL `qa/coverage-scripts` @ `7936bd8a`, `ROCM_PATH=$HOME/rocm/t
   version mismatch) and a **working GPU** (`/dev/kfd`, `rocminfo` lists it, user in the `render` group) for the HIP build.
 - `ROCAL_DATA_PATH` pointing at a MIVisionX-data checkout; `python3` with numpy; cmake >= 3.10; MIVisionX installed under `ROCM_PATH`.
 - `scripts/00_check_env.sh` verifies the tools, the data and numpy before anything is built.
-- Keep the work on a disk with tens of GB free (the two instrumented build trees are about 33 GB); `COV_OUT=<dir>` moves `work/` and `report/`.
+- Keep the work on a disk with tens of GB free (the two instrumented build trees are about 33 GB); `COV_OUT=<dir>` sets where `work/` and `report/` go (default `$HOME/rocal_cov`).
 
 ## What runs
 
@@ -88,20 +88,20 @@ When filtering with `ctest -R`, include `cov_ext_build`, otherwise the tests fai
 | `ROCM_PATH` | ROCm with amdclang++ and llvm tools (default `/opt/rocm`). Use the ROCm llvm: other versions give a raw-profile version mismatch |
 | `ROCAL_DATA_PATH` | MIVisionX-data checkout (required) |
 | `ROCAL_CIFAR10_PATH` | extracted `cifar-10-batches-bin` (optional, enables the CIFAR-10 tests) |
-| `REUSE_WORK` | existing `work/<ts>` of the skill: reuse its build and install, only run tests and the report |
+| `REUSE_WORK` | existing `$COV_OUT/work/<ts>`: reuse its build and install, only run tests and the report |
 | `REPORT_ONLY=1` | with `REUSE_WORK`: re-merge the existing profiles and rebuild the reports |
 | `SKIP_PYTHON=1` | skip pybind and python_api tests |
 | `CTEST_ARGS` | replaces the ctest filter of step 2 |
 
 Typical run: `ROCM_PATH=... ROCAL_DATA_PATH=... .agent/skills/code-coverage/scripts/run_all.sh both`. Output goes to
-`work/<ts>` and `report/` inside the skill (both git-ignored, see `.gitignore` there); set `COV_OUT=<dir>`
+`$HOME/rocal_cov/{work/<ts>,report}`, outside the checkout (like `$WORK` in the MIVisionX skill); set `COV_OUT=<dir>`
 to put them on another disk (the build trees are tens of GB).
 
 ## Exit status
 Every script exits non-zero when a configure, build, test pass, merge or report fails, but still writes the
 profiles it has. A missing profile or a failing llvm tool is an error, not a silent skip.
 
-## Known limits (see `reports/UNCOVERED.md`)
+## Known limits
 - Function coverage is **not** 100%: 411 functions have zero hits in the union. `unreachable.py` excludes only
   groups that cannot run here (rocJPEG/rocDecode, hipFile, the unregistered SSD random-crop meta node).
 - Library defects the tests avoid: `rocalBoxEncoder` crash, metadata getters without a reader, wrong-kind
@@ -123,13 +123,9 @@ profiles it has. A missing profile or a failing llvm tool is an error, not a sil
 - Do not run `grep -r` over `work/`; it holds tens of GB.
 
 ## Outputs
-Git-ignored, under the skill: `work/<ts>/` (build trees, installs, raw profiles, logs, `coverage_report-<backend>.txt`) and
+Under `$COV_OUT` (default `$HOME/rocal_cov`), nothing inside the checkout: `work/<ts>/` (build trees, installs, raw profiles, logs, `coverage_report-<backend>.txt`) and
 `report/` (`coverage-<backend>.{txt,lcov,profdata}`, `coverage-union.txt`, `zero-hit-functions.txt`).
 No HTML or JSON is generated; the tools print and save plain text.
-
-## Reports
-- `reports/rocAL_coverage_dashboard.md`: summary, per-stage table, gaps, machine-readable block.
-- `reports/UNCOVERED.md`: zero-hit functions grouped by file with a reason (assigned by file-name pattern).
 
 ## Known flake
 The CPU `coverage_extended_voxel_dev0` test hung once or twice under ctest (not reproducible in 12 direct runs). The 900 s ctest timeout turns it into a failure; re-run that test.

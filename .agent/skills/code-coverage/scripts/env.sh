@@ -9,11 +9,11 @@
 #   ROCM_PATH           ROCm with amdclang++, llvm-profdata, llvm-cov (default /opt/rocm)
 #   ROCAL_DATA_PATH     MIVisionX-data checkout (required)
 #   ROCAL_CIFAR10_PATH  extracted cifar-10-batches-bin dir (optional, enables the CIFAR-10 tests)
-#   REUSE_WORK          existing <skill>/work/<ts> dir: reuse its build/install, only run tests + report
+#   REUSE_WORK          existing $COV_OUT/work/<ts> dir: reuse its build/install, only run tests + report
 #   REPORT_ONLY         1: with REUSE_WORK, only re-merge the existing profiles and rebuild the reports
 #   SKIP_PYTHON         1: skip the pybind ctest and the python_api unit tests
 #   CTEST_ARGS          replaces the default ctest filter of 02_run_ctest.sh
-#   COV_OUT             output root holding work/ and report/ (default: the skill directory)
+#   COV_OUT             output root holding work/ and report/ (default: $HOME/rocal_cov, outside the checkout)
 #   HIP_COVERAGE_FLAGS  override the HIP instrumentation flags (default: host side only via -Xarch_host)
 
 COV_BACKEND_ARG="${1:-${COV_BACKEND_ARG:-}}"
@@ -27,9 +27,10 @@ backend_lc="${COV_BACKEND_ARG}"
 SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPTS="${SKILL_DIR}/scripts"
 ROOT="$(cd "${SKILL_DIR}/../../.." && pwd)"          # repository root
-# Output lives in the skill (work/ and report/ are git-ignored there). COV_OUT overrides the location,
-# e.g. a disk with room for the build trees (tens of GB).
-COV_DIR="${COV_OUT:-${SKILL_DIR}}"
+# Everything generated lives outside the checkout, under $COV_OUT (default $HOME/rocal_cov):
+# work/<ts> (build trees, installs, raw profiles, logs: tens of GB) and report/ (llvm-cov reports).
+# Point COV_OUT at a disk with room for the build trees.
+COV_DIR="${COV_OUT:-${HOME}/rocal_cov}"
 REPORT_DIR="${COV_DIR}/report"
 mkdir -p "${COV_DIR}/work" "${REPORT_DIR}"
 

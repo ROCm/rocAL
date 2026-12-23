@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Runs the numbered steps of the code-coverage skill in order (see ../SKILL.md).
 #   run_all.sh [cpu|hip|both]      (default: both)
-# Env: COV_OUT (output root, default: the skill dir), ROCM_PATH, ROCAL_DATA_PATH (required), ROCAL_CIFAR10_PATH, REUSE_WORK, REPORT_ONLY, SKIP_PYTHON,
+# Env: COV_OUT (output root, default: $HOME/rocal_cov), ROCM_PATH, ROCAL_DATA_PATH (required), ROCAL_CIFAR10_PATH, REUSE_WORK, REPORT_ONLY, SKIP_PYTHON,
 #      CTEST_ARGS, RUN_PYTHON_API=1 (also run the slow python_api matrix, step 3b).
 # Exit status is non-zero if any step failed; profiles and reports are still written. Local only:
 # nothing here commits or pushes.
 set -uo pipefail
 SC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL_DIR="$(cd "${SC}/.." && pwd)"
-COV_DIR="${COV_OUT:-${SKILL_DIR}}"
+COV_DIR="${COV_OUT:-${HOME}/rocal_cov}"
 
 case "${1:-both}" in
   cpu) BACKENDS=(cpu) ;;

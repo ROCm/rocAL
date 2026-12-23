@@ -141,7 +141,7 @@ if(ROCAL_COVERAGE_TESTS AND Python3_FOUND AND ROCAL_PYBIND_SCRIPTS AND DEFINED E
                 --image-dataset-path ${ROCAL_DATA}/numpy/ ${gpu_flag})
     cov_py_test(coverage_py_checkpoint_${dev} pipeline_checkpoint_example.py
                 ${dev} ${ROCAL_DATA}/coco/coco_10_img/images/)
-    cov_py_test(coverage_extended_py_${dev} coverage_extended_py.py ${dev} ${ROCAL_DATA})
+    cov_py_test(coverage_extended_py_${dev} coverage_extended.py ${dev} ${ROCAL_DATA})
     set_property(TEST coverage_extended_py_${dev} PROPERTY PASS_REGULAR_EXPRESSION "coverage_extended_py: 0 scenarios failed")
   endforeach()
 endif()

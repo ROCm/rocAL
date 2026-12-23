@@ -2,7 +2,7 @@
 # Step 3: the coverage_extended tests (they reach code the other suites do not):
 #   * tests/cpp_api/coverage_extended   sections loaders meta aug pipeline errors voxel
 #                                       (ctest coverage_extended_<section>_dev<N>, device 1 only for HIP)
-#   * tests/python_api/coverage_extended_py.py   (ctest coverage_extended_py_{cpu,gpu})
+#   * tests/python_api/coverage_extended.py   (ctest coverage_extended_py_{cpu,gpu})
 #   03_run_coverage_extended.sh <cpu|hip>
 # Run one section by hand:  COV_ONLY=<scenario substring> rocal_coverage_extended <section> <dev> <data>
 set -uo pipefail

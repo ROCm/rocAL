@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """List the functions that no test hit, per file, with demangled names.
 
-usage: fn_gaps.py [--zero-functions <skill>/report/zero-hit-functions.txt] [--file SUBSTR] [--top N]
+usage: fn_gaps.py [--zero-functions $COV_OUT/report/zero-hit-functions.txt] [--file SUBSTR] [--top N]
 Prints the files with the most zero-hit functions first. Needs c++filt for readable names (optional).
 """
 import argparse

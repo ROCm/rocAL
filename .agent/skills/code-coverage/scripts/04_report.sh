@@ -2,7 +2,7 @@
 # Step 4: merge the profiles of one backend and run llvm-cov on them; when both backends have an lcov
 # export, also print the CPU+HIP union and the raw-vs-reachable function numbers.
 #   04_report.sh <cpu|hip>
-# Output (git-ignored): <skill>/report/coverage-<backend>.{txt,lcov,profdata} (llvm-cov report as text),
+# Output (outside the checkout): $COV_OUT/report/coverage-<backend>.{txt,lcov,profdata} (llvm-cov report as text),
 #                       coverage-union.txt, zero-hit-functions.txt
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh" "${1:-}"
@@ -23,7 +23,7 @@ for so in "${INSTALL_PREFIX}"/lib/librocal_video_plugin.so "${INSTALL_PREFIX}"/l
   [ -f "${so}" ] && COV_OBJECTS+=(-object "${so}")
 done
 # Excluded: tests, system/ROCm headers, the coverage work dir and protobuf-generated sources.
-COV_IGNORE='(/tests?/|conformance|/usr/|/rocm/|/code-coverage/work/|\.pb\.(cc|h)$)'
+COV_IGNORE="(/tests?/|conformance|/usr/|/rocm/|${COV_DIR}/work/|\\.pb\\.(cc|h)\$)"
 PROF=(-instr-profile="${WORK}/coverage-${backend_lc}.profdata" -ignore-filename-regex="${COV_IGNORE}")
 
 "${LLVM_COV}" report "${COV_OBJECTS[@]}" "${PROF[@]}" | tee "${WORK}/coverage_report-${backend_lc}.txt"
