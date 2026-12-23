@@ -43,7 +43,7 @@ CMake >= 3.10, C++17.
 | `BUILD_PYPACKAGE` | `ON`/`OFF` | `ON` | Build the Python package (supported Python 3.9 - 3.14; `PYTHON_VERSION_SUGGESTED` picks one) |
 | `ROCAL_VIDEO_PLUGIN` | `ON`/`OFF` | `ON` | Build FFmpeg/rocDecode video support as a plugin |
 | `ENABLE_CODE_COVERAGE` | `ON`/`OFF` | `OFF` | LLVM source-based coverage instrumentation (ignored unless `CMAKE_BUILD_TYPE=Debug`) |
-| `ROCAL_COVERAGE_TESTS` | `ON`/`OFF` | `OFF` | Register the extended coverage ctest entries (needs `ROCAL_DATA_PATH`) |
+| `ROCAL_COVERAGE_TESTS` | `ON`/`OFF` | `OFF` | Also register the slow Jenkins-parity ctest entries (needs `ROCAL_DATA_PATH`). The `coverage_extended` tests are registered whenever `ROCAL_DATA_PATH` is set |
 
 ### Build Commands
 

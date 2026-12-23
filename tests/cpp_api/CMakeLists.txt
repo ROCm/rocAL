@@ -409,19 +409,21 @@ add_test(
 ################################################################################
 # Extended code coverage (Jenkins parity + coverage_extended)
 #
-# Off by default. Enable with -DROCAL_COVERAGE_TESTS=ON and set ROCAL_DATA_PATH
-# (MIVisionX-data checkout); ROCAL_CIFAR10_PATH optionally enables the CIFAR-10
-# tests. Everything below only registers extra ctest entries that raise the code
-# coverage of librocal; see .agent/skills/code-coverage/SKILL.md.
-#   * Jenkins pre-checkin programs that have no add_test of their own
-#   * coverage_extended: one sectioned program for code the other tests do not reach
+# Needs ROCAL_DATA_PATH (MIVisionX-data checkout) in the environment at configure time.
+#   * coverage_extended: registered whenever ROCAL_DATA_PATH is set (the tests are fast and
+#     run with the other ctest entries). One sectioned program for code the other tests do
+#     not reach; known library defects print KNOWN lines and do not fail.
+#   * Jenkins pre-checkin programs that have no add_test of their own: slow, so they are
+#     off by default. Enable with -DROCAL_COVERAGE_TESTS=ON; ROCAL_CIFAR10_PATH optionally
+#     enables the CIFAR-10 tests.
 # Tests that need a dataset which is not available are not registered.
+# See .agent/skills/code-coverage/SKILL.md.
 ################################################################################
 option(ROCAL_COVERAGE_TESTS "Register the extra rocAL code coverage tests" OFF)
 if(ROCAL_COVERAGE_TESTS AND NOT DEFINED ENV{ROCAL_DATA_PATH})
   message("-- ${Yellow}ROCAL_DATA_PATH is not set: rocAL extended coverage tests skipped${ColourReset}")
 endif()
-if(ROCAL_COVERAGE_TESTS AND DEFINED ENV{ROCAL_DATA_PATH})
+if(DEFINED ENV{ROCAL_DATA_PATH})
 set(ROCAL_DATA $ENV{ROCAL_DATA_PATH}/rocal_data)
 set(COV_BIN ${CMAKE_CURRENT_BINARY_DIR})
 
@@ -460,6 +462,7 @@ function(cov_run name tag exe)
   set_tests_properties(${name} PROPERTIES DEPENDS ${tag}_build TIMEOUT 900)
 endfunction()
 
+if(ROCAL_COVERAGE_TESTS)  # Jenkins-parity entries (slow, opt-in)
 # ---------------------------------------------------------------------------
 # 1 - the full augmentation matrix (tests/cpp_api/unit_tests/testAllScripts.sh)
 #     argument 1: 0 host / 1 hip / 2 both; argument 2: 2 = gray and rgb
@@ -617,9 +620,11 @@ foreach(dev ${COV_DEVICES})
   cov_run(dataloader_tf_dev${dev} cov_dataloader_tf dataloader_tf ${ROCAL_DATA}/tf/classification/ ${dev} 224 224 2 1 0)
 endforeach()
 
+endif()  # ROCAL_COVERAGE_TESTS (Jenkins-parity entries)
+
 # ---------------------------------------------------------------------------
-# 10 - coverage_extended: one program with sections (loaders, meta, aug, pipeline, errors, voxel)
+# coverage_extended: one program with sections (loaders, meta, aug, pipeline, errors, voxel)
 #      that reaches code the other tests do not. See coverage_extended/driver.cmake.
 # ---------------------------------------------------------------------------
 include(${CMAKE_CURRENT_SOURCE_DIR}/coverage_extended/driver.cmake)
-endif()  # ROCAL_COVERAGE_TESTS
+endif()  # ROCAL_DATA_PATH

@@ -108,11 +108,13 @@ else()
   endif()
 endif(Python3_FOUND AND ROCAL_PYBIND_SCRIPTS)
 
-# Extended code coverage (python): extra tests used to raise the code coverage of librocal / rocal_pybind (off by default).
+# Extended code coverage (python): extra tests used to raise the code coverage of librocal / rocal_pybind.
 # See .agent/skills/code-coverage/SKILL.md.
 # They need ROCAL_DATA_PATH (MIVisionX-data checkout) and rocal_pybind installed under ROCM_PATH.
+#   * coverage_extended.py: registered whenever ROCAL_DATA_PATH is set.
+#   * the Jenkins-parity python entries (numpy reader, checkpoint): off by default, -DROCAL_COVERAGE_TESTS=ON.
 option(ROCAL_COVERAGE_TESTS "Register the extra rocAL code coverage python tests" OFF)
-if(ROCAL_COVERAGE_TESTS AND Python3_FOUND AND ROCAL_PYBIND_SCRIPTS AND DEFINED ENV{ROCAL_DATA_PATH})
+if(Python3_FOUND AND ROCAL_PYBIND_SCRIPTS AND DEFINED ENV{ROCAL_DATA_PATH})
   set(ROCAL_DATA $ENV{ROCAL_DATA_PATH}/rocal_data)
   set(PYAPI ${CMAKE_CURRENT_SOURCE_DIR}/../python_api)
   set(COV_PY_DEVICES cpu)
@@ -137,10 +139,12 @@ if(ROCAL_COVERAGE_TESTS AND Python3_FOUND AND ROCAL_PYBIND_SCRIPTS AND DEFINED E
     else()
       set(gpu_flag --no-rocal-gpu)
     endif()
-    cov_py_test(coverage_py_numpy_reader_${dev} numpy_reader.py
-                --image-dataset-path ${ROCAL_DATA}/numpy/ ${gpu_flag})
-    cov_py_test(coverage_py_checkpoint_${dev} pipeline_checkpoint_example.py
-                ${dev} ${ROCAL_DATA}/coco/coco_10_img/images/)
+    if(ROCAL_COVERAGE_TESTS)
+      cov_py_test(coverage_py_numpy_reader_${dev} numpy_reader.py
+                  --image-dataset-path ${ROCAL_DATA}/numpy/ ${gpu_flag})
+      cov_py_test(coverage_py_checkpoint_${dev} pipeline_checkpoint_example.py
+                  ${dev} ${ROCAL_DATA}/coco/coco_10_img/images/)
+    endif()
     cov_py_test(coverage_extended_py_${dev} coverage_extended.py ${dev} ${ROCAL_DATA})
     set_property(TEST coverage_extended_py_${dev} PROPERTY PASS_REGULAR_EXPRESSION "coverage_extended_py: 0 scenarios failed")
   endforeach()

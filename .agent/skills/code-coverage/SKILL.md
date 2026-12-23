@@ -63,7 +63,7 @@ Pinned inputs: rocAL `qa/coverage-scripts` @ `10ad7645` plus the `known_defect` 
 | Step | Script | What |
 |---|---|---|
 | 0 | `scripts/00_check_env.sh` | ROCm llvm tools, `ROCAL_DATA_PATH`, golden data, numpy |
-| 1 | `scripts/01_build.sh <cpu\|hip>` | configure with `-DROCAL_COVERAGE_TESTS=ON`, instrumented build, install into `<work>/install-<backend>` |
+| 1 | `scripts/01_build.sh <cpu\|hip>` | configure with `-DROCAL_COVERAGE_TESTS=ON` (adds the slow Jenkins-parity entries; the `coverage_extended` tests are registered whenever `ROCAL_DATA_PATH` is set), instrumented build, install into `<work>/install-<backend>` |
 | 2 | `scripts/02_run_ctest.sh <backend>` | existing ctest suites in `tests/cpp_api` (incl. the Jenkins-parity entries) and `tests/pybind` |
 | 3 | `scripts/03_run_coverage_extended.sh <backend>` | `tests/cpp_api/coverage_extended` sections and `tests/python_api/coverage_extended.py` |
 | 3b | `scripts/03b_run_python.sh <backend>` | `tests/python_api/unit_tests.sh` matrix (slow, optional) |
