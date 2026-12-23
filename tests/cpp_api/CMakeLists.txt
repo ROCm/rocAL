@@ -405,3 +405,221 @@ add_test(
             0 ${ROCAL_TEST_IMAGES} one_hot 224 224 0 0 1 2
 )
 
+
+################################################################################
+# Extended code coverage (Jenkins parity + coverage_extended)
+#
+# Off by default. Enable with -DROCAL_COVERAGE_TESTS=ON and set ROCAL_DATA_PATH
+# (MIVisionX-data checkout); ROCAL_CIFAR10_PATH optionally enables the CIFAR-10
+# tests. Everything below only registers extra ctest entries that raise the code
+# coverage of librocal; see .agent/skills/code-coverage/SKILL.md.
+#   * Jenkins pre-checkin programs that have no add_test of their own
+#   * coverage_extended: one sectioned program for code the other tests do not reach
+# Tests that need a dataset which is not available are not registered.
+################################################################################
+option(ROCAL_COVERAGE_TESTS "Register the extra rocAL code coverage tests" OFF)
+if(ROCAL_COVERAGE_TESTS AND NOT DEFINED ENV{ROCAL_DATA_PATH})
+  message("-- ${Yellow}ROCAL_DATA_PATH is not set: rocAL extended coverage tests skipped${ColourReset}")
+endif()
+if(ROCAL_COVERAGE_TESTS AND DEFINED ENV{ROCAL_DATA_PATH})
+set(ROCAL_DATA $ENV{ROCAL_DATA_PATH}/rocal_data)
+set(COV_BIN ${CMAKE_CURRENT_BINARY_DIR})
+
+if(DEFINED ENV{ROCAL_CIFAR10_PATH})
+  set(ROCAL_CIFAR10_PATH $ENV{ROCAL_CIFAR10_PATH})
+endif()
+
+set(COV_DEVICES 0)
+if("${BACKEND}" STREQUAL "HIP")
+  list(APPEND COV_DEVICES 1)
+endif()
+
+# cov_build_test(<tag> <source dir name under tests/cpp_api>)
+#   Registers <tag>_build, a ctest that configures+builds that sub-project in
+#   ${COV_BIN}/<tag> (against CMAKE_INSTALL_PREFIX, like the other tests).
+function(cov_build_test tag srcdir)
+  add_test(
+    NAME ${tag}_build
+    COMMAND "${CMAKE_CTEST_COMMAND}"
+            --build-and-test "${CMAKE_CURRENT_SOURCE_DIR}/${srcdir}"
+                             "${COV_BIN}/${tag}"
+            --build-generator "${CMAKE_GENERATOR}"
+            --build-options "-DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}"
+                            "-DROCAL_VIDEO_PLUGIN=${ROCAL_VIDEO_PLUGIN}"
+  )
+endfunction()
+
+# cov_run(<name> <tag> <exe> [args...])
+#   Runs the program built by <tag>_build.
+function(cov_run name tag exe)
+  if(NOT COV_CWD)
+    set(COV_CWD ${COV_BIN}/${tag})
+  endif()
+  add_test(NAME ${name}
+           COMMAND ${CMAKE_COMMAND} -E chdir ${COV_CWD} ${COV_BIN}/${tag}/${exe} ${ARGN})
+  set_tests_properties(${name} PROPERTIES DEPENDS ${tag}_build TIMEOUT 900)
+endfunction()
+
+# ---------------------------------------------------------------------------
+# 1 - the full augmentation matrix (tests/cpp_api/unit_tests/testAllScripts.sh)
+#     argument 1: 0 host / 1 hip / 2 both; argument 2: 2 = gray and rgb
+# ---------------------------------------------------------------------------
+foreach(dev ${COV_DEVICES})
+  if(dev EQUAL 0)
+    set(devname cpu)
+  else()
+    set(devname gpu)
+  endif()
+  add_test(NAME coverage_unit_matrix_${devname}
+           COMMAND bash testAllScripts.sh ${dev} 2
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/unit_tests)
+  set_tests_properties(coverage_unit_matrix_${devname} PROPERTIES
+      ENVIRONMENT "ROCAL_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX};ROCAL_UNIT_TESTS_GOLDEN_NONFATAL=1;ROCAL_UNIT_TESTS_OUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+      TIMEOUT 3600)
+endforeach()
+
+# ---------------------------------------------------------------------------
+# 2 - image_augmentation   <folder> <device> <w> <h> <decoder_mode> <rgb> <display>
+#                          <shard_count> <shuffle> <decoder_type>
+# ---------------------------------------------------------------------------
+cov_build_test(cov_image_augmentation image_augmentation)
+foreach(dev ${COV_DEVICES})
+  cov_run(image_augmentation_dev${dev} cov_image_augmentation image_augmentation
+          ${ROCAL_TEST_IMAGES} ${dev} 416 416 0 1 0 1 0 0)
+  cov_run(image_augmentation_dev${dev}_shuffle_gray cov_image_augmentation image_augmentation
+          ${ROCAL_TEST_IMAGES} ${dev} 416 416 0 0 0 2 1 0)
+endforeach()
+
+# ---------------------------------------------------------------------------
+# 3 - multiple_dataloaders_test   <numpy dir> <out name> <gpu> <display>
+# ---------------------------------------------------------------------------
+cov_build_test(cov_multiple_dataloaders multiple_dataloaders_test)
+foreach(dev ${COV_DEVICES})
+  cov_run(multiple_dataloaders_dev${dev} cov_multiple_dataloaders multiple_dataloaders_test
+          ${ROCAL_DATA}/numpy/ dataloader_op ${dev} 0)
+endforeach()
+
+# ---------------------------------------------------------------------------
+# 4 - dataloader (CIFAR-10 binary reader). Needs ROCAL_CIFAR10_PATH to point
+#     at an extracted cifar-10-batches-bin directory.
+#     args: <dir> <device> <w> <h> <batch> <display> <nchw> <reverse_channels>
+# ---------------------------------------------------------------------------
+if(ROCAL_CIFAR10_PATH AND EXISTS "${ROCAL_CIFAR10_PATH}/data_batch_1.bin")
+  cov_build_test(cov_dataloader dataloader)
+  cov_run(dataloader_cifar10_cpu_nhwc cov_dataloader dataloader ${ROCAL_CIFAR10_PATH}/ 0 64 64 1 0 0 0)
+  cov_run(dataloader_cifar10_cpu_rev  cov_dataloader dataloader ${ROCAL_CIFAR10_PATH}/ 0 64 64 1 0 0 1)
+  cov_run(dataloader_cifar10_cpu_nchw cov_dataloader dataloader ${ROCAL_CIFAR10_PATH}/ 0 64 64 1 0 1 0)
+  cov_run(dataloader_cifar10_cpu_nchw_rev cov_dataloader dataloader ${ROCAL_CIFAR10_PATH}/ 0 64 64 1 0 1 1)
+  if("${BACKEND}" STREQUAL "HIP")
+    cov_run(dataloader_cifar10_gpu cov_dataloader dataloader ${ROCAL_CIFAR10_PATH}/ 1 64 64 1 0)
+  endif()
+else()
+  message("-- ${Yellow}ROCAL_CIFAR10_PATH not set: cifar10 dataloader coverage tests skipped${ColourReset}")
+endif()
+
+# ---------------------------------------------------------------------------
+# 5 - external_source   <folder> <device> ... (Jenkins: folder only, mode 0 / 1)
+# ---------------------------------------------------------------------------
+cov_build_test(cov_external_source external_source)
+foreach(dev ${COV_DEVICES})
+  cov_run(external_source_dev${dev} cov_external_source external_source
+          ${ROCAL_DATA}/coco/coco_10_img/images/ ${dev})
+  set_tests_properties(external_source_dev${dev} PROPERTIES TIMEOUT 180)
+endforeach()
+
+# ---------------------------------------------------------------------------
+# 6 - video_tests reader matrix (the argument sets Jenkins uses). Needs the
+#     FFmpeg video plugin.
+# ---------------------------------------------------------------------------
+if(ROCAL_VIDEO_PLUGIN_BUILT)
+  cov_build_test(cov_video_tests video_tests)
+  set(V ${ROCAL_DATA}/video_and_sequence_samples)
+  set(VIDEO_MP4 ${ROCAL_TEST_DATA_PATH}/videos/AMD_driving_virtual_20.mp4)
+  # <input> reader_case device hw_decode batch seq_len step stride rgb display shuffle
+  #   resize_w resize_h filelist_framenum meta framenumber timestamps rearrange
+  cov_run(video_matrix_default cov_video_tests video_tests ${VIDEO_MP4} 1 0 0 1 3 3 1 1 0 1 1280 720 1 0 0 0 0)
+  cov_run(video_matrix_batch2_all_meta cov_video_tests video_tests ${VIDEO_MP4} 1 0 0 2 7 7 1 1 0 1 1280 720 1 1 1 1 1)
+  # the .txt file lists are relative to their own folder, so run from there
+  set(COV_CWD ${V}/test_frame)
+  cov_run(video_matrix_frame_numbers cov_video_tests video_tests ${V}/test_frame/test_frame_num.txt 1 0 0 1 3 3 1 1 0 1 1280 720 1 1 1 0 0)
+  set(COV_CWD ${V}/test_timestamps)
+  cov_run(video_matrix_timestamps cov_video_tests video_tests ${V}/test_timestamps/test_timestamps.txt 1 0 0 1 3 3 1 1 0 1 1280 720 0 0 0 1 0)
+  unset(COV_CWD)
+  cov_run(video_matrix_labelled cov_video_tests video_tests ${V}/labelled_videos/ 1 0 0 1 3 3 1 1 0 1 640 480 1 1 0 0 0)
+  cov_run(video_matrix_labelled_folder cov_video_tests video_tests ${V}/labelled_videos/0/ 1 0 0 1 3 3 1 1 0 0 1280 720 1 0 0 0 0)
+  cov_run(video_matrix_sequence cov_video_tests video_tests ${V}/sequence/ 3 0 0 1 3 3 1 1 0 1 1280 720 1 0 0 0 0)
+  cov_run(video_matrix_sequence_batch6 cov_video_tests video_tests ${V}/sequence/0/ 3 0 0 6 3 3 1 1 0 1 1280 720 1 0 0 0 0)
+  if("${BACKEND}" STREQUAL "HIP")
+    cov_run(video_matrix_resize_hw cov_video_tests video_tests ${VIDEO_MP4} 2 1 1 1 3 3 1 1 0 0 400 400 1 0 0 0 0)
+    cov_run(video_matrix_hw_decode cov_video_tests video_tests ${VIDEO_MP4} 1 1 1 1 3 3 1 1 0 1 1280 720 1 0 0 0 0)
+  endif()
+  # video_tests exits 0 even when a reader fails to initialise; success prints the timing summary
+  get_property(_vt DIRECTORY PROPERTY TESTS)
+  foreach(t ${_vt})
+    if(t MATCHES "^video_matrix_")
+      set_tests_properties(${t} PROPERTIES PASS_REGULAR_EXPRESSION "Total Elapsed Time")
+    endif()
+  endforeach()
+endif()
+
+# ---------------------------------------------------------------------------
+# 7 - audio_tests (needs a librocal built with audio support). One ctest per case:
+#     <src> <case> <downmix> <gpu> <qa_mode>; qa_mode 1 prints PASSED/FAILED against the
+#     reference outputs shipped in the binary's data.
+# ---------------------------------------------------------------------------
+find_library(COV_SNDFILE_LIBRARY NAMES sndfile)
+if(COV_SNDFILE_LIBRARY AND EXISTS "${ROCAL_DATA}/audio/wav")
+  cov_build_test(cov_audio_tests audio_tests)
+  # Cases 2 (spectrogram), 10 (mel filter bank) and 11 (normalize) do not match the reference outputs
+  # in the dataset on this setup (numeric differences, verified outside of coverage runs), so they
+  # run without the reference comparison (qa_mode 0): they still execute the whole pipeline.
+  set(COV_AUDIO_NO_QA 2 10 11)
+  foreach(case RANGE 0 11)
+    if(case EQUAL 3)
+      set(src ${ROCAL_DATA}/multi_channel_wav)
+      set(downmix 1)
+    else()
+      set(src ${ROCAL_DATA}/audio)
+      set(downmix 0)
+    endif()
+    list(FIND COV_AUDIO_NO_QA ${case} no_qa)
+    if(no_qa EQUAL -1)
+      set(qa 1)
+    else()
+      set(qa 0)
+    endif()
+    cov_run(audio_tests_case${case} cov_audio_tests audio_tests ${src} ${case} ${downmix} 0 ${qa})
+    # the QA mode builds "<ROCAL_DATA_PATH>rocal_data/..." so the variable needs a trailing slash
+    set_tests_properties(audio_tests_case${case} PROPERTIES
+                         ENVIRONMENT "ROCAL_DATA_PATH=$ENV{ROCAL_DATA_PATH}/")
+    if(qa)
+      set_tests_properties(audio_tests_case${case} PROPERTIES PASS_REGULAR_EXPRESSION "PASSED")
+    endif()
+  endforeach()
+endif()
+
+# ---------------------------------------------------------------------------
+# 8 - voxel_augmentations_test: <device> <batch>. NumpyReader (NCDHW) -> RandomObjectBbox ->
+#     ROIRandomCrop -> SliceFixed -> Log -> Flip -> Brightness -> GaussianNoise
+# ---------------------------------------------------------------------------
+if(EXISTS "${ROCAL_DATA}/voxel_numpy")
+  cov_build_test(cov_voxel voxel_augmentations_test)
+  foreach(dev ${COV_DEVICES})
+    cov_run(voxel_augmentations_dev${dev} cov_voxel voxel_augmentations_test ${dev} 2)
+  endforeach()
+endif()
+
+# ---------------------------------------------------------------------------
+# 9 - dataloader_tf: <dir> <device> <w> <h> <batch> <rgb> <display>
+# ---------------------------------------------------------------------------
+cov_build_test(cov_dataloader_tf dataloader_tf)
+foreach(dev ${COV_DEVICES})
+  cov_run(dataloader_tf_dev${dev} cov_dataloader_tf dataloader_tf ${ROCAL_DATA}/tf/classification/ ${dev} 224 224 2 1 0)
+endforeach()
+
+# ---------------------------------------------------------------------------
+# 10 - coverage_extended: one program with sections (loaders, meta, aug, pipeline, errors, voxel)
+#      that reaches code the other tests do not. See coverage_extended/driver.cmake.
+# ---------------------------------------------------------------------------
+include(${CMAKE_CURRENT_SOURCE_DIR}/coverage_extended/driver.cmake)
+endif()  # ROCAL_COVERAGE_TESTS

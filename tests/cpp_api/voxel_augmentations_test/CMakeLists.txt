@@ -50,8 +50,20 @@ list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/../../cmake)
 
 find_package(AMDRPP QUIET)
 
-include_directories(${ROCM_PATH}/include ${ROCM_PATH}/include/rocal)
-link_directories(${ROCM_PATH}/lib)
+# Extended code coverage: this test is also built by the coverage ctest entries (tests/cpp_api/CMakeLists.txt)
+# against a local, instrumented rocAL install. Prefer CMAKE_INSTALL_PREFIX in that case (same logic as
+# image_augmentation), falling back to the system ROCm layout.
+if(CMAKE_INSTALL_PREFIX AND EXISTS "${CMAKE_INSTALL_PREFIX}/include/rocal/rocal_api.h")
+    set(ROCAL_INCLUDE_ROOT ${CMAKE_INSTALL_PREFIX}/include/rocal)
+else()
+    set(ROCAL_INCLUDE_ROOT ${ROCM_PATH}/include/rocal)
+endif()
+include_directories(${ROCM_PATH}/include ${ROCAL_INCLUDE_ROOT})
+if(CMAKE_INSTALL_PREFIX AND EXISTS "${CMAKE_INSTALL_PREFIX}/lib")
+    link_directories(${CMAKE_INSTALL_PREFIX}/lib ${ROCM_PATH}/lib)
+else()
+    link_directories(${ROCM_PATH}/lib)
+endif()
 
 file(GLOB My_Source_Files ./voxel_augmentations_test.cpp)
 add_executable(${PROJECT_NAME} ${My_Source_Files})
