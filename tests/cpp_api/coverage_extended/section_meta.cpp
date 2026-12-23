@@ -181,6 +181,32 @@ void run_meta() {
     const std::string ts_txt = g_data + "/video_and_sequence_samples/test_timestamps/test_timestamps.txt";
     RocalShardingInfo fill(ROCAL_LAST_BATCH_FILL, true, true, -1);
 
+    // Known library defects: each case runs in a forked child (see known_defect in coverage_extended.h).
+    known_defect("box_encoder_coco",
+                 "rocalBoxEncoder with a COCO reader segfaults in RingBuffer::initBoxEncoderMetaData (ring_buffer.cpp:206)", [&]() {
+        Ctx c(2);
+        if (!c.ok()) return false;
+        rocalCreateCOCOReader(c, coco_json.c_str(), true, false, true, false, false, true, true);
+        rocalJpegCOCOFileSource(c, images.c_str(), coco_json.c_str(), ROCAL_COLOR_RGB24, 1, true, false, true, ROCAL_USE_USER_GIVEN_SIZE, 416, 416);
+        std::vector<float> anchors = {0.f, 0.f, 0.5f, 0.5f, 0.25f, 0.25f, 0.75f, 0.75f}, means = {0, 0, 0, 0}, stds = {1, 1, 1, 1};
+        rocalBoxEncoder(c, anchors, 0.5f, means, stds, false, 1.0f);
+        return rocalVerify(c) == ROCAL_OK && rocalRun(c) == 0;
+    });
+    for (int bbox_cords = 0; bbox_cords < 2; bbox_cords++) {
+        known_defect(bbox_cords ? "bbox_cords_without_bbox_reader" : "bbox_labels_without_bbox_reader",
+                     bbox_cords ? "rocalGetBoundingBoxCords on a pipeline with only a label reader segfaults in RingBuffer::get_meta_read_buffers (ring_buffer.cpp:84)"
+                                : "rocalGetBoundingBoxLabel on a pipeline with only a label reader segfaults in RingBuffer::get_meta_read_buffers (ring_buffer.cpp:84)",
+                     [&, bbox_cords]() {
+            Ctx c(2);
+            if (!c.ok()) return false;
+            rocalJpegFileSource(c, labels_dir.c_str(), ROCAL_COLOR_RGB24, 1, true, false, true, ROCAL_USE_USER_GIVEN_SIZE, 224, 224);
+            if (rocalVerify(c) != ROCAL_OK || rocalRun(c) != 0) return false;
+            RocalTensorList l = bbox_cords ? rocalGetBoundingBoxCords(c) : rocalGetBoundingBoxLabel(c);
+            (void)l;  // reaching this line means the call returned (an empty list or nullptr is the correct answer)
+            return true;
+        });
+    }
+
     auto jpeg_cls = [&](RocalContext c, const std::string& dir, bool shuffle = false) {
         return rocalJpegFileSource(c, dir.c_str(), ROCAL_COLOR_RGB24, 1, true, shuffle, true, ROCAL_USE_USER_GIVEN_SIZE, 300, 300);
     };
@@ -268,9 +294,7 @@ void run_meta() {
         COV_EXPECT(r.built, "coco keypoints");
         std::vector<float> retina_anchors;
         COV_EXPECT(read_anchors(g_data + "/coco/coco_anchors/retinanet_anchors.bin", retina_anchors), "read retinanet anchors");
-        // rocalBoxEncoder is deliberately not run: with a COCO box-encoder reader the pipeline crashes in
-        // MasterGraph::build()/RingBuffer::initBoxEncoderMetaData (CPU backend: host sub-buffer sizes are
-        // indexed with BUFF_DEPTH; HIP backend: segfault), so it cannot be exercised from the tests.
+        // rocalBoxEncoder is exercised by the known_defect case "box_encoder_coco" (it crashes the library).
         r = run_meta_pipeline(Kind::Matcher, [&](RocalContext c) {
             rocalCreateCOCOReader(c, coco_json.c_str(), true, false, true, false, false, true, true);
             auto t = rocalJpegCOCOFileSourceSingleShard(c, images.c_str(), coco_json.c_str(), ROCAL_COLOR_RGB24, 0, 1, true, false, true, ROCAL_USE_USER_GIVEN_SIZE, 416, 416);

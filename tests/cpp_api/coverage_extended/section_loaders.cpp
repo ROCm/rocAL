@@ -126,6 +126,16 @@ void run_loaders() {
     RocalShardingInfo partial(ROCAL_LAST_BATCH_PARTIAL, false, true, -1);
     RocalShardingInfo no_pad(ROCAL_LAST_BATCH_FILL, false, false, 7);
 
+    // Known library defect: a video path that does not exist crashes instead of failing (forked child).
+    known_defect("video_source_missing_file",
+                 "rocalVideoFileSource with a nonexistent path segfaults in Tensor::create_from_handle (tensor.cpp:342) instead of returning an error", [&]() {
+        Ctx c(2);
+        if (!c.ok()) return false;
+        RocalTensor t = rocalVideoFileSource(c, (g_data + "/video_and_sequence_samples/does_not_exist.mp4").c_str(), ROCAL_COLOR_RGB24, ROCAL_SW_DECODE, 1, 3,
+                                             true, false, false, ROCAL_DECODER_VIDEO_FFMPEG_SW, 0, 1, false);
+        return t == nullptr || rocalGetStatus(c) != ROCAL_OK;
+    });
+
     // ------------------------------------------------------------------------------------
     run_scenario("jpeg file source: colour formats x size policies", [&]() {
         RocalImageColor colors[] = {ROCAL_COLOR_RGB24, ROCAL_COLOR_BGR24, ROCAL_COLOR_U8, ROCAL_COLOR_RGB_PLANAR};

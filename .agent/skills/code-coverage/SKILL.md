@@ -13,40 +13,41 @@ the coverage work; everything lives under `tests/` and this skill.
 
 ## Numbers to reproduce
 
-Measured on branch `qa/coverage-scripts` (commit `7936bd8a`, the skill and `tests/cpp_api/coverage_extended`), Ubuntu, TheRock ROCm
+Measured on branch `qa/coverage-scripts` (the `coverage_extended` tests with the `known_defect` cases, on top of commit `10ad7645`), Ubuntu, TheRock ROCm
 10.1.0 tarball, AMD Radeon RX 9070 XT (`gfx1201`, HIP device 0 and 1 are both used), objects = `librocal.so`, the video plugin and
 `rocal_pybind` (test sources excluded). Produced by one fresh run of `scripts/run_all.sh both` in a new work directory (2026-12-23).
 
 | Build | What ran | Lines | Functions | Regions | Branches |
 |---|---|---|---|---|---|
-| CPU | ctest + coverage_extended + python, CPU backend | 85.78% (23,069 / 26,894) | 86.08% (2,091 / 2,429) | 78.20% | 66.82% |
-| HIP | same, HIP backend | 85.73% (24,264 / 28,304) | 85.88% (2,135 / 2,486) | 77.63% | 66.14% |
-| **CPU + HIP** | both backends merged per file and function name | **85.26%** (23,244 / 27,262) | **93.64%** (6,056 / 6,467) | n/a | n/a |
+| CPU | ctest + coverage_extended + python, CPU backend | 85.73% (23,057 / 26,894) | 86.00% (2,089 / 2,429) | 78.16% | 66.79% |
+| HIP | same, HIP backend | 85.89% (24,310 / 28,304) | 86.04% (2,139 / 2,486) | 77.81% | 66.48% |
+| **CPU + HIP** | both backends merged per file and function name | **85.22%** (23,233 / 27,262) | **93.26%** (6,031 / 6,467) | n/a | n/a |
 
 The reports are `coverage-cpu.txt`, `coverage-hip.txt` and `coverage-union.txt` in `$COV_OUT/report/`.
-Reachable function coverage (`unreachable.py`, excludes rocJPEG/rocDecode, hipFile and dead code): **94.05%** (6,056 / 6,439).
+Reachable function coverage (`unreachable.py`, excludes rocJPEG/rocDecode, hipFile and dead code): **93.66%** (6,031 / 6,439).
 The union function figure counts every instantiation once across both backends, so it is higher than either per-backend `llvm-cov` number.
-**100% functions is not reachable without library changes** (see Known limits; 411 zero-hit functions, listed in `$COV_OUT/report/zero-hit-functions.txt`).
+**100% functions is not reachable without library changes** (see Known limits; 436 zero-hit functions, listed in `$COV_OUT/report/zero-hit-functions.txt`).
 
 Expected test results behind those numbers:
 
 | Suite | Backend | Result |
 |---|---|---|
 | ctest `tests/cpp_api` | CPU | 49 / 49 pass |
-| ctest `tests/cpp_api` | HIP | 71 / 72 pass (`serialization_test_gpu` segfaults, existing test) |
+| ctest `tests/cpp_api` | HIP | 72 / 72 pass (`serialization_test_gpu` segfaulted in an earlier run, so it is flaky) |
 | ctest `tests/pybind` | CPU / HIP | 10 / 10 and 12 / 12 pass |
 | `coverage_extended_*` C++ sections | CPU | 7 / 7 pass |
-| `coverage_extended_*` C++ sections | HIP | 12 / 13 pass (`coverage_extended_meta_dev0` segfaulted once, passed 3 of 3 reruns) |
-| `coverage_extended_py_{cpu,gpu}` | CPU / HIP | pass (0 scenarios failed) |
-| `unit_tests.sh` python matrix (step 3b, optional) | both | 15 of 227 golden-image cases fail (pre-existing, several goldens are missing) |
+| `coverage_extended_*` C++ sections | HIP | 13 / 13 pass (`coverage_extended_meta_dev0` segfaulted once in an earlier run, passed 3 of 3 reruns) |
+| `coverage_extended_py_{cpu,gpu}` | CPU / HIP | 1 / 1 and 2 / 2 pass (0 scenarios failed) |
+| `known_defect` cases (5) | CPU / HIP, device 0 | all print `KNOWN` (no `FIXED`); skipped on device 1 |
+| `unit_tests.sh` python matrix (step 3b, optional, not part of this run) | both | 15 of 227 golden-image cases fail (pre-existing, several goldens are missing) |
 
-So a fresh run exits non-zero (the HIP failures above); the coverage numbers are still produced.
+The reference run exited 0. Two flaky failures were seen in earlier runs (the two noted above); a flaky failure makes `run_all.sh` exit 1 but the numbers are still produced.
 Wall times of that run: HIP `cpp_api` ctest 16 min, CPU 8 min, coverage_extended 2 min (HIP) and 1 min (CPU), report seconds;
-about 43 min end to end including both builds.
+about 30 min end to end including both builds.
 
 Some tests use random inputs, so expect a few lines of difference between runs. Treat the table as the reference for that commit.
 
-Pinned inputs: rocAL `qa/coverage-scripts` @ `7936bd8a`, `ROCM_PATH=$HOME/rocm/therock-tarball-10.1.0/install`, MIVisionX-data as `ROCAL_DATA_PATH`
+Pinned inputs: rocAL `qa/coverage-scripts` @ `10ad7645` plus the `known_defect` change, `ROCM_PATH=$HOME/rocm/therock-tarball-10.1.0/install`, MIVisionX-data as `ROCAL_DATA_PATH`
 (no `ROCAL_CIFAR10_PATH`).
 
 ## Prerequisites
@@ -93,6 +94,7 @@ When filtering with `ctest -R`, include `cov_ext_build`, otherwise the tests fai
 | `REPORT_ONLY=1` | with `REUSE_WORK`: re-merge the existing profiles and rebuild the reports |
 | `SKIP_PYTHON=1` | skip pybind and python_api tests |
 | `CTEST_ARGS` | replaces the ctest filter of step 2 |
+| `COV_STRICT` | `1`: every `KNOWN` defect case of `coverage_extended` counts as a failure |
 
 Typical run: `ROCM_PATH=... ROCAL_DATA_PATH=... .agent/skills/code-coverage/scripts/run_all.sh both`. Output goes to
 `$HOME/rocal_cov/{work/<ts>,report}`, outside the checkout (like `$WORK` in the MIVisionX skill); set `COV_OUT=<dir>`
@@ -103,10 +105,20 @@ Every script exits non-zero when a configure, build, test pass, merge or report 
 profiles it has. A missing profile or a failing llvm tool is an error, not a silent skip.
 
 ## Known limits
-- Function coverage is **not** 100%: 411 functions have zero hits in the union. `unreachable.py` excludes only
+- Function coverage is **not** 100%: 436 functions have zero hits in the union. `unreachable.py` excludes only
   groups that cannot run here (rocJPEG/rocDecode, hipFile, the unregistered SSD random-crop meta node).
-- Library defects the tests avoid: `rocalBoxEncoder` crash, metadata getters without a reader, wrong-kind
-  parameter updates, transpose with an invalid permutation, `exit(0)` in the video plugin on bad paths.
+- Library defects found by the tests (not fixed here, no library source is changed): the `known_defect` cases of
+  `coverage_extended` run each one in a forked child, print a `KNOWN <id>: ...` line and stay green; a defect that
+  disappears prints `FIXED <id>` (turn the case into a regular check). `COV_STRICT=1` fails on every `KNOWN` case.
+
+  | Case id (section) | Defect |
+  |---|---|
+  | `box_encoder_coco` (meta) | `rocalBoxEncoder` with a COCO reader segfaults in `RingBuffer::initBoxEncoderMetaData` (`ring_buffer.cpp:206`, `_meta_data_sub_buffer_size[BUFF_DEPTH]` is indexed past the end), at `rocalVerify` |
+  | `bbox_labels_without_bbox_reader`, `bbox_cords_without_bbox_reader` (meta) | `rocalGetBoundingBoxLabel` / `rocalGetBoundingBoxCords` on a pipeline that has only a label reader segfault in `RingBuffer::get_meta_read_buffers` (`ring_buffer.cpp:84`) instead of returning an empty list |
+  | `video_source_missing_file` (loaders) | `rocalVideoFileSource` with a nonexistent path segfaults in `Tensor::create_from_handle` (`tensor.cpp:342`, null handle) instead of returning an error |
+  | `transpose_duplicate_permutation` (aug) | `rocalTranspose` accepts a permutation with a repeated index (`{0, 0, 0}`). An out-of-range index (`{5, 1, 2}`) is rejected only after an out-of-bounds read (`vxCreateTensorFromHandle: invalid stride`) |
+
+  The cases run on the CPU device only (a forked child is unsafe after HIP initialisation).
 - GPU gates (a section skips the scenario on device 1 and prints why): ROI resize, resize-crop-mirror-fixed,
   int16 log1p, bitwise NOT, crop-and-patch, ricap, erase, resize-mirror-normalize, video loaders, checkpoint,
   serialize with loaders, `rocalToTensor` and the python `copyToExternalTensor` copy kernels. The `pipeline` section on device 1 writes its profile and exits without teardown.

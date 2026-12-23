@@ -64,6 +64,18 @@ bool run_op(const char* name, const Op& op, size_t batch = 2, RocalImageColor co
 void run_aug() {
     const int H = 416, W = 416;
 
+    // Known library defect (forked child): rocalTranspose accepts a permutation that repeats an index.
+    // An out-of-range index (for example {5, 1, 2}) is rejected, but only after the garbage value has been
+    // read from past the dims array ("vxCreateTensorFromHandle: invalid stride"), which is not exercised here.
+    known_defect("transpose_duplicate_permutation", "rocalTranspose accepts the permutation {0, 0, 0}; it must be rejected", [&]() {
+        Ctx c(2);
+        if (!c.ok()) return false;
+        RocalTensor in = rocalJpegFileSource(c, (g_data + "/images_jpg/labels_folder").c_str(), ROCAL_COLOR_RGB24, 1, false, false, true,
+                                             ROCAL_USE_USER_GIVEN_SIZE, 224, 224);
+        RocalTensor t = rocalTranspose(c, in, {0, 0, 0}, true);
+        return t == nullptr || rocalGetStatus(c) != ROCAL_OK || rocalVerify(c) != ROCAL_OK;
+    });
+
     run_scenario("augmentations: single-input ops", [&]() {
         COV_EXPECT(run_op("transpose", [&](RocalContext c, RocalTensor i) { return rocalTranspose(c, i, {1, 0, 2}, true); }), "transpose hwc");
         COV_EXPECT(run_op("transpose2", [&](RocalContext c, RocalTensor i) { return rocalTranspose(c, i, {0, 2, 1}, true, ROCAL_NHWC); }, 2, ROCAL_COLOR_U8), "transpose gray");

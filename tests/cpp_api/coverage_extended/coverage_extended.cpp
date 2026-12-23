@@ -23,8 +23,12 @@ THE SOFTWARE.
 */
 
 #include "coverage_extended.h"
+#include <csignal>
 #include <cstdlib>
+#include <sys/wait.h>
 #include <unistd.h>
+
+extern "C" int __llvm_profile_write_file(void) __attribute__((weak));
 
 namespace cov {
 
@@ -46,6 +50,50 @@ void run_scenario(const char* name, const std::function<void()>& fn) {
         std::cout << "  scenario " << name << " threw: " << e.what() << std::endl;
     }
     std::cout << "=== " << name << (g_failures == before ? ": ok" : ": FAILED") << std::endl;
+}
+
+void known_defect(const char* id, const char* what, const std::function<bool()>& fn) {
+    const char* only = std::getenv("COV_ONLY");
+    if (only && std::string(id).find(only) == std::string::npos) return;
+    std::cout << "\n=== known defect: " << id << std::endl;
+    if (g_device != 0) {
+        std::cout << "  not run on the GPU device (the case runs in a forked child, which is unsafe after HIP initialisation)" << std::endl;
+        return;
+    }
+    std::cout.flush();
+    std::fflush(nullptr);
+    pid_t pid = fork();
+    if (pid < 0) {
+        ++g_failures;
+        std::cout << "  fork failed for known-defect case " << id << std::endl;
+        return;
+    }
+    if (pid == 0) {
+        bool ok = false;
+        try {
+            ok = fn();
+        } catch (...) {
+        }
+        std::cout.flush();
+        std::fflush(nullptr);
+        if (__llvm_profile_write_file) __llvm_profile_write_file();
+        _exit(ok ? 0 : 1);
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    ++g_checks;
+    if (WIFEXITED(st) && WEXITSTATUS(st) == 0) {
+        std::cout << "FIXED " << id << ": " << what << " no longer reproduces; make this a regular check" << std::endl;
+        return;
+    }
+    std::string how = WIFSIGNALED(st) ? "crashed with signal " + std::to_string(WTERMSIG(st)) + " (" + strsignal(WTERMSIG(st)) + ")"
+                                      : std::string("returned the wrong result");
+    std::cout << "KNOWN " << id << ": " << what << " (" << how << ")" << std::endl;
+    const char* strict = std::getenv("COV_STRICT");
+    if (strict && std::atoi(strict) > 0) {
+        ++g_failures;
+        std::cout << "  EXPECT FAILED (COV_STRICT=1): known defect " << id << std::endl;
+    }
 }
 
 int run_n(RocalContext h, int iters, bool touch_outputs) {
@@ -140,8 +188,6 @@ void run_voxel();
 
 // Usage: rocal_coverage_extended <group> <device 0|1> <rocal_data root>
 //   groups: loaders meta aug pipeline errors voxel all
-extern "C" int __llvm_profile_write_file(void) __attribute__((weak));
-#include <unistd.h>
 int main(int argc, const char** argv) {
     std::string group = argc > 1 ? argv[1] : "all";
     cov::g_device = argc > 2 ? atoi(argv[2]) : 0;

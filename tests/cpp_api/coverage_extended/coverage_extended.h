@@ -85,6 +85,14 @@ extern int g_device;         // 0 = CPU, 1 = GPU (only HIP builds)
 // Runs a scenario and logs its name; scenarios report problems with COV_EXPECT.
 void run_scenario(const char* name, const std::function<void()>& fn);
 
+// A case that exposes a known library defect. It runs in a forked child, so a crash cannot take the run down.
+// `fn` returns true when the library behaved correctly. The outcome is printed as
+//   KNOWN <id>: <what> (...)   the defect is still there; the run stays green
+//   FIXED <id>: ...            the defect is gone: turn the case into a regular check
+// COV_STRICT=1 counts every KNOWN case as a failure. Call it at the start of a section, before the parent has
+// created any rocAL context, and only on the CPU device (forking after HIP initialisation is unsafe).
+void known_defect(const char* id, const char* what, const std::function<bool()>& fn);
+
 inline RocalProcessMode proc_mode() {
     return g_device ? ROCAL_PROCESS_GPU : ROCAL_PROCESS_CPU;
 }
