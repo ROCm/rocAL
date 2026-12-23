@@ -1,0 +1,9 @@
+# Output of the coverage scripts: keep the tooling in git, not what running it produces.
+# work/    per-run build trees, installs and raw profiles (tens of GB), fully regenerable
+# report/  generated llvm-cov reports (coverage-*.md/.lcov/.profdata, union, zero-hit functions)
+/work/
+/report/
+__pycache__/
+*.pyc
+*.log
+default.profraw
