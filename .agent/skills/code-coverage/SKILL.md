@@ -17,12 +17,13 @@ Measured on branch `qa/coverage-scripts` (commit `7936bd8a`, the skill and `test
 10.1.0 tarball, AMD Radeon RX 9070 XT (`gfx1201`, HIP device 0 and 1 are both used), objects = `librocal.so`, the video plugin and
 `rocal_pybind` (test sources excluded). Produced by one fresh run of `scripts/run_all.sh both` in a new work directory (2026-12-23).
 
-| Report (`$COV_OUT/report/`) | What ran | Lines | Functions | Regions | Branches |
+| Build | What ran | Lines | Functions | Regions | Branches |
 |---|---|---|---|---|---|
-| `coverage-cpu.txt` | ctest + coverage_extended + python, CPU build | 85.78% (23,069 / 26,894) | 86.08% (2,091 / 2,429) | 78.20% | 66.82% |
-| `coverage-hip.txt` | same, HIP build | 85.73% (24,264 / 28,304) | 85.88% (2,135 / 2,486) | 77.63% | 66.14% |
-| **`coverage-union.txt`** | CPU + HIP merged per file and function name | **85.26%** (23,244 / 27,262) | **93.64%** (6,056 / 6,467) | n/a | n/a |
+| CPU | ctest + coverage_extended + python, CPU backend | 85.78% (23,069 / 26,894) | 86.08% (2,091 / 2,429) | 78.20% | 66.82% |
+| HIP | same, HIP backend | 85.73% (24,264 / 28,304) | 85.88% (2,135 / 2,486) | 77.63% | 66.14% |
+| **CPU + HIP** | both backends merged per file and function name | **85.26%** (23,244 / 27,262) | **93.64%** (6,056 / 6,467) | n/a | n/a |
 
+The reports are `coverage-cpu.txt`, `coverage-hip.txt` and `coverage-union.txt` in `$COV_OUT/report/`.
 Reachable function coverage (`unreachable.py`, excludes rocJPEG/rocDecode, hipFile and dead code): **94.05%** (6,056 / 6,439).
 The union function figure counts every instantiation once across both backends, so it is higher than either per-backend `llvm-cov` number.
 **100% functions is not reachable without library changes** (see Known limits; 411 zero-hit functions, listed in `$COV_OUT/report/zero-hit-functions.txt`).
